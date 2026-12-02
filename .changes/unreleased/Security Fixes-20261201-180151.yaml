@@ -1,0 +1,3 @@
+kind: Security Fixes
+body: 'Update minimatch to 11.0.10 to address a moderate severity vulnerability (Dependabot alert #27)'
+time: 2026-12-01T18:01:51.686982-06:00
