@@ -1,3 +1,0 @@
-kind: Chores
-body: Update project dependencies and remove npm overrides that are no longer needed (brace-expansion, diff, serialize-javascript, @azure/msal-node)
-time: 2026-12-01T18:01:51.94903-06:00
