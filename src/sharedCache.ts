@@ -119,6 +119,23 @@ export function readLastKnown(key: string): BudgetInfo | null {
 	}
 }
 
+/** Removes a single entry from the shared cache file. Failures are swallowed. */
+export function clearCacheEntry(key: string): void {
+	try {
+		const file = readCacheFile();
+
+		if (!(key in file)) return;
+
+		const remaining = Object.fromEntries(
+			Object.entries(file).filter(([entryKey, entry]) => entryKey !== key && isWorthKeeping(entry)),
+		);
+
+		writeCacheFile(remaining);
+	} catch {
+		// Cache cleanup failure is non-fatal.
+	}
+}
+
 /** Removes the shared cache file so the next fetch is forced to hit the API.
  *  Failures are silently swallowed — the cache is best-effort. */
 export function clearCache(): void {
@@ -177,8 +194,6 @@ function readCacheFile(): CacheFile {
 
 /** Replaces one entry and drops outdated ones. Failures are swallowed. */
 function updateEntry(key: string, update: (existing: CacheEntry | undefined)=> CacheEntry): void {
-	let tmpPath: string | undefined;
-
 	try {
 		let file: CacheFile = {};
 
@@ -191,12 +206,23 @@ function updateEntry(key: string, update: (existing: CacheEntry | undefined)=> C
 		const kept = Object.entries(file).filter(([, entry]) => isWorthKeeping(entry));
 		const next: CacheFile = { ...Object.fromEntries(kept), [key]: update(file[key]) };
 
+		writeCacheFile(next);
+	} catch {
+		// Cache write failure is non-fatal.
+	}
+}
+
+/** Atomically writes the cache file with owner-only permissions. */
+function writeCacheFile(contents: CacheFile): void {
+	let tmpPath: string | undefined;
+
+	try {
 		fs.mkdirSync(path.dirname(CACHE_PATH), { recursive: true, mode: 0o700 });
 		tmpPath = `${CACHE_PATH}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-		fs.writeFileSync(tmpPath, JSON.stringify(next), { encoding: "utf8", mode: 0o600 });
+		fs.writeFileSync(tmpPath, JSON.stringify(contents), { encoding: "utf8", mode: 0o600 });
 		fs.renameSync(tmpPath, CACHE_PATH);
 		tmpPath = undefined;
-	} catch {
+	} finally {
 		if (tmpPath) {
 			try {
 				fs.unlinkSync(tmpPath);
@@ -204,7 +230,6 @@ function updateEntry(key: string, update: (existing: CacheEntry | undefined)=> C
 				// Temp cleanup failure is non-fatal.
 			}
 		}
-		// Cache write failure is non-fatal.
 	}
 }
 

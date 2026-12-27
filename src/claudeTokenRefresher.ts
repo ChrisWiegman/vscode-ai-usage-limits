@@ -20,6 +20,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { claudeConfigDir } from "./claudePaths";
+import { clearCacheEntry, getRateLimitBackoff, writeRateLimitBackoff } from "./sharedCache";
 
 /** How long to wait for the CLI to answer before giving up. */
 export const REFRESH_TIMEOUT_MS = 30_000;
@@ -33,11 +34,15 @@ export const REFRESH_COOLDOWN_MS = 5 * 60 * 1000;
  */
 const ALTERNATE_AUTH_ENV = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
 
+/** Shared cache key for coordinating renewal cooldowns across VS Code windows. */
+const REFRESH_COOLDOWN_KEY = "claude-token-refresh";
+
 let lastAttemptAt: number | null = null;
 
-/** Forget the cooldown (tests). */
+/** Forget the cooldown (manual refresh and tests). */
 export function resetRefreshCooldown(): void {
 	lastAttemptAt = null;
+	clearCacheEntry(REFRESH_COOLDOWN_KEY);
 }
 
 /**
@@ -88,7 +93,10 @@ export async function refreshClaudeToken(cliPath = findClaudeCli()): Promise<boo
 
 	if (lastAttemptAt !== null && now - lastAttemptAt < REFRESH_COOLDOWN_MS) return false;
 
+	if (getRateLimitBackoff(REFRESH_COOLDOWN_KEY) !== null) return false;
+
 	lastAttemptAt = now;
+	writeRateLimitBackoff(REFRESH_COOLDOWN_KEY, new Date(now + REFRESH_COOLDOWN_MS));
 
 	const env = { ...process.env };
 

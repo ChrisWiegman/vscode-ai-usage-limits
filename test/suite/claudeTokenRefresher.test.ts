@@ -34,9 +34,21 @@ function fakeCli(reply: ((written: string)=> string | null) | null) {
 suite("claudeTokenRefresher", () => {
 	let spawnStub: sinon.SinonStub;
 	let clock: sinon.SinonFakeTimers | undefined;
+	let cacheFile: string | undefined;
 	const savedEnv = { ...process.env };
 
 	setup(() => {
+		cacheFile = undefined;
+		stubForSource(fs, "mkdirSync");
+		stubForSource(fs, "renameSync");
+		stubForSource(fs, "unlinkSync");
+		stubForSource(fs, "readFileSync").callsFake(() => {
+			if (cacheFile === undefined) throw new Error("ENOENT");
+			return cacheFile;
+		});
+		stubForSource(fs, "writeFileSync").callsFake((_file: string, data: string) => {
+			cacheFile = data;
+		});
 		resetRefreshCooldown();
 		spawnStub = stubForSource(childProcess, "spawn");
 	});
@@ -161,5 +173,22 @@ suite("claudeTokenRefresher", () => {
 		clock.tick(REFRESH_COOLDOWN_MS + 1);
 		assert.strictEqual(await refreshClaudeToken("/fake/claude"), true);
 		assert.strictEqual(spawnStub.callCount, 2);
+	});
+
+	test("respects a renewal cooldown written by another window in the shared cache", async () => {
+		spawnStub.callsFake(() => fakeCli(() =>
+			JSON.stringify({ type: "control_response", response: { subtype: "success" } }) + "\n",
+		).child);
+
+		cacheFile = JSON.stringify({
+			"claude-token-refresh": { backoffUntil: new Date(Date.now() + 60_000).toISOString() },
+		});
+
+		assert.strictEqual(await refreshClaudeToken("/fake/claude"), false, "blocked by another window's cooldown");
+		assert.strictEqual(spawnStub.callCount, 0);
+
+		resetRefreshCooldown();
+		assert.strictEqual(await refreshClaudeToken("/fake/claude"), true, "allowed after explicit cooldown reset");
+		assert.strictEqual(spawnStub.callCount, 1);
 	});
 });

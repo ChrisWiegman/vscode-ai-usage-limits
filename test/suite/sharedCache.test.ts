@@ -2,7 +2,7 @@ import * as assert from "assert";
 import * as sinon from "sinon";
 import { stubForSource } from "./stubs";
 import fs = require("fs");
-import { readCache, writeCache, writeRateLimitBackoff, getRateLimitBackoff, clearCache, tokenKey, CACHE_TTL_MS, CACHE_PATH } from "../../src/sharedCache";
+import { readCache, writeCache, writeRateLimitBackoff, getRateLimitBackoff, clearCache, clearCacheEntry, tokenKey, CACHE_TTL_MS, CACHE_PATH } from "../../src/sharedCache";
 
 suite("sharedCache", () => {
 	let readFileSyncStub: sinon.SinonStub;
@@ -296,6 +296,19 @@ suite("sharedCache", () => {
 	// -------------------------------------------------------------------------
 	// clearCache
 	// -------------------------------------------------------------------------
+
+	test("clearCacheEntry removes only the targeted key while preserving others", () => {
+		const now = new Date().toISOString();
+		readFileSyncStub.returns(JSON.stringify({
+			keep: { fetchedAt: now, budget: { fiveHour: null, oneWeek: null } },
+			drop: { backoffUntil: new Date(Date.now() + 60_000).toISOString() },
+		}));
+
+		clearCacheEntry("drop");
+
+		const parsed = JSON.parse(writeFileSyncStub.firstCall.args[1] as string) as Record<string, unknown>;
+		assert.deepStrictEqual(Object.keys(parsed), ["keep"]);
+	});
 
 	test("deletes the cache file at CACHE_PATH", () => {
 		clearCache();
