@@ -46,6 +46,26 @@ export function resetRefreshCooldown(): void {
 }
 
 /**
+ * Until when (epoch ms) another window may still be renewing the token, or null.
+ * That window's attempt keeps this one from making its own, so the caller should
+ * wait for its result rather than report the token as expired.
+ */
+export function otherWindowRenewalDeadline(): number | null {
+	const now = Date.now();
+
+	if (lastAttemptAt !== null && now - lastAttemptAt < REFRESH_COOLDOWN_MS) return null;
+
+	const cooldownEnd = getRateLimitBackoff(REFRESH_COOLDOWN_KEY);
+
+	if (cooldownEnd === null) return null;
+
+	const startedAt = Math.min(now, cooldownEnd.getTime() - REFRESH_COOLDOWN_MS);
+	const deadline = startedAt + REFRESH_TIMEOUT_MS;
+
+	return deadline > now ? deadline : null;
+}
+
+/**
  * Where the `claude` CLI is, or undefined. The one bundled with the Claude Code
  * extension (installed at `extensionPath`) comes first: it is there even when
  * the CLI was never installed separately. VS Code started from the Dock does

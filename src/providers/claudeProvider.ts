@@ -27,7 +27,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { claudeConfigDir } from "../claudePaths";
 import { ClaudeUsage, estimateClaudeCost } from "../claudePricing";
-import { findClaudeCli, refreshClaudeToken } from "../claudeTokenRefresher";
+import { findClaudeCli, otherWindowRenewalDeadline, refreshClaudeToken } from "../claudeTokenRefresher";
 import { RateLimitError, fetchWithRetry } from "../fetchWithRetry";
 import { getRateLimitBackoff, readCache, readLastKnown, tokenKey, writeCache, writeRateLimitBackoff } from "../sharedCache";
 import { BudgetInfo, MonthlySpend, ProviderStatus, UsagePeriod } from "../types";
@@ -68,6 +68,9 @@ class RejectedTokenError extends Error {
 
 /** A token this close to expiry is treated as expired. */
 const EXPIRY_MARGIN_MS = 60_000;
+
+/** How often to look for the token that another window is renewing. */
+const RENEWAL_CHECK_INTERVAL_MS = 1_000;
 
 interface ClaudeOAuthUsageWindow {
 	utilization?: number | null;
@@ -132,9 +135,7 @@ export class ClaudeProvider {
 
 			renewed = true;
 
-			if (await refreshClaudeToken(findClaudeCli(extension.extensionPath))) {
-				credential = await this.resolveCredential();
-			}
+			credential = await this.renewCredential(credential, extension.extensionPath);
 
 			if (credential === undefined) {
 				return { available: true, authenticated: false, budget: null, error: null };
@@ -158,28 +159,26 @@ export class ClaudeProvider {
 			if (err instanceof RejectedTokenError && !renewed) {
 				const rejectedToken = credential.token;
 
-				if (await refreshClaudeToken(findClaudeCli(extension.extensionPath))) {
-					const refreshed = await this.resolveCredential();
+				const refreshed = await this.renewCredential(credential, extension.extensionPath);
 
-					if (refreshed === undefined) {
-						return { available: true, authenticated: false, budget: null, error: null };
-					}
+				if (refreshed === undefined) {
+					return { available: true, authenticated: false, budget: null, error: null };
+				}
 
-					if (!isExpired(refreshed) && refreshed.token !== rejectedToken) {
-						try {
-							const budget = await this.fetchBudget(refreshed.token);
+				if (!isExpired(refreshed) && refreshed.token !== rejectedToken) {
+					try {
+						const budget = await this.fetchBudget(refreshed.token);
 
-							return { available: true, authenticated: true, budget, error: null };
-						} catch (retryErr) {
-							const retryMessage = retryErr instanceof Error ? retryErr.message : String(retryErr);
+						return { available: true, authenticated: true, budget, error: null };
+					} catch (retryErr) {
+						const retryMessage = retryErr instanceof Error ? retryErr.message : String(retryErr);
 
-							return {
-								available: true,
-								authenticated: true,
-								budget: readLastKnown(tokenKey(refreshed.token)) ?? readLastKnown(tokenKey(rejectedToken)),
-								error: retryMessage,
-							};
-						}
+						return {
+							available: true,
+							authenticated: true,
+							budget: readLastKnown(tokenKey(refreshed.token)) ?? readLastKnown(tokenKey(rejectedToken)),
+							error: retryMessage,
+						};
 					}
 				}
 			}
@@ -188,6 +187,23 @@ export class ClaudeProvider {
 
 			return { available: true, authenticated: true, budget: readLastKnown(tokenKey(credential.token)), error: message };
 		}
+	}
+
+	/**
+	 * Has Claude Code renew the stored credential, or waits for another window that
+	 * is already doing so. Resolves to what is stored then, which can still be `stale`.
+	 */
+	private async renewCredential(stale: StoredCredential, extensionPath: string): Promise<StoredCredential | undefined> {
+		const renewed = await refreshClaudeToken(findClaudeCli(extensionPath));
+		const deadline = renewed ? null : otherWindowRenewalDeadline();
+		let current = await this.resolveCredential();
+
+		while (deadline !== null && current?.token === stale.token && Date.now() < deadline) {
+			await new Promise((resolve) => setTimeout(resolve, RENEWAL_CHECK_INTERVAL_MS));
+			current = await this.resolveCredential();
+		}
+
+		return current;
 	}
 
 	/**

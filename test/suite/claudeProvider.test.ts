@@ -430,6 +430,33 @@ suite("ClaudeProvider", () => {
 		assert.strictEqual(auth.Authorization, "Bearer sk-ant-oat01-new", "never sends the expired token");
 	});
 
+	test("waits for the token that another window is renewing, but not forever", async () => {
+		getExtensionStub.withArgs(EXTENSION_ID).returns(fakeExtension());
+		let creds = { claudeAiOauth: { accessToken: "sk-ant-oat01-old", expiresAt: Date.now() - 1000 } };
+		serveCredentials(() => creds);
+		fetchStub.callsFake(async () => fakeResponse({ five_hour: { utilization: 12 }, seven_day: { utilization: 29 } }));
+		const clock = sinon.useFakeTimers({ now: Date.now(), toFake: ["Date", "setTimeout", "clearTimeout"] });
+
+		try {
+			sinon.stub(refresher, "otherWindowRenewalDeadline").callsFake(() => Date.now() + 10_000);
+
+			const givenUp = provider.getStatus();
+			await clock.tickAsync(11_000);
+			assert.strictEqual((await givenUp).error, EXPIRED_TOKEN_MESSAGE);
+			assert.strictEqual(fetchStub.callCount, 0);
+
+			const pending = provider.getStatus();
+			await clock.tickAsync(2_500);
+			creds = { claudeAiOauth: { accessToken: "sk-ant-oat01-new", expiresAt: Date.now() + 3_600_000 } };
+			await clock.tickAsync(1_000);
+			const status = await pending;
+			assert.strictEqual(status.error, null);
+			assert.strictEqual(status.budget!.oneWeek!.used, 29);
+		} finally {
+			clock.restore();
+		}
+	});
+
 	test("says the sign-in expired (no API call, no rate-limit backoff) when renewal fails", async () => {
 		getExtensionStub.withArgs(EXTENSION_ID).returns(fakeExtension());
 		serveCredentials(() => ({ claudeAiOauth: { accessToken: "sk-ant-oat01-old", expiresAt: Date.now() - 1000 } }));

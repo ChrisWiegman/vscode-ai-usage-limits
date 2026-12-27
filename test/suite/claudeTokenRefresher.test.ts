@@ -7,7 +7,9 @@ import fs = require("fs");
 import * as path from "path";
 import {
 	REFRESH_COOLDOWN_MS,
+	REFRESH_TIMEOUT_MS,
 	findClaudeCli,
+	otherWindowRenewalDeadline,
 	refreshClaudeToken,
 	resetRefreshCooldown,
 } from "../../src/claudeTokenRefresher";
@@ -190,5 +192,26 @@ suite("claudeTokenRefresher", () => {
 		resetRefreshCooldown();
 		assert.strictEqual(await refreshClaudeToken("/fake/claude"), true, "allowed after explicit cooldown reset");
 		assert.strictEqual(spawnStub.callCount, 1);
+	});
+
+	test("tells a renewal in progress in another window from its own or an earlier one", async () => {
+		const startedAgo = (ms: number) => {
+			cacheFile = JSON.stringify({
+				"claude-token-refresh": { backoffUntil: new Date(Date.now() - ms + REFRESH_COOLDOWN_MS).toISOString() },
+			});
+		};
+		clock = sinon.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+		assert.strictEqual(otherWindowRenewalDeadline(), null, "no renewal");
+		startedAgo(10_000);
+		assert.strictEqual(otherWindowRenewalDeadline(), Date.now() - 10_000 + REFRESH_TIMEOUT_MS);
+		startedAgo(REFRESH_TIMEOUT_MS + 1);
+		assert.strictEqual(otherWindowRenewalDeadline(), null, "over by now");
+
+		resetRefreshCooldown();
+		const broken = fakeCli(null);
+		spawnStub.returns(broken.child);
+		setImmediate(() => broken.child.emit("error", new Error("ENOENT")));
+		assert.strictEqual(await refreshClaudeToken("/fake/claude"), false);
+		assert.strictEqual(otherWindowRenewalDeadline(), null, "its own attempt is not worth waiting for");
 	});
 });
