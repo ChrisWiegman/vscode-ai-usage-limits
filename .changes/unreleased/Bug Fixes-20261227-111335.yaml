@@ -1,0 +1,3 @@
+kind: Bug Fixes
+body: Wait for child-process stdout to drain before failing, flush final buffered lines, and terminate timed-out Claude and Codex CLIs cleanly
+time: 2026-12-27T11:13:35.812583-06:00

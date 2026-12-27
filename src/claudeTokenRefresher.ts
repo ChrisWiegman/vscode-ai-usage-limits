@@ -104,19 +104,32 @@ export async function refreshClaudeToken(cliPath = findClaudeCli()): Promise<boo
 			{ env, cwd: os.tmpdir(), stdio: ["pipe", "pipe", "ignore"], windowsHide: true },
 		);
 
-		const finish = (ok: boolean) => {
+		const finish = (ok: boolean, signal?: NodeJS.Signals) => {
 			if (settled) return;
 
 			settled = true;
 			clearTimeout(timer);
-			child.kill();
+			child.stdin?.end();
+			child.kill(signal);
 			resolve(ok);
 		};
 
-		const timer = setTimeout(() => finish(false), REFRESH_TIMEOUT_MS);
+		const handleLine = (line: string): boolean => {
+			const message = parseLine(line);
+
+			if (message?.type === "control_response") {
+				finish(message.response?.subtype === "success");
+
+				return true;
+			}
+
+			return false;
+		};
+
+		const timer = setTimeout(() => finish(false, "SIGKILL"), REFRESH_TIMEOUT_MS);
 
 		child.on("error", () => finish(false));
-		child.on("exit", () => finish(false));
+		child.on("close", () => finish(false));
 		child.stdout?.on("data", (chunk: Buffer | string) => {
 			buffer += chunk.toString();
 
@@ -125,14 +138,13 @@ export async function refreshClaudeToken(cliPath = findClaudeCli()): Promise<boo
 			buffer = lines.pop() ?? "";
 
 			for (const line of lines) {
-				const message = parseLine(line);
-
-				if (message?.type === "control_response") {
-					finish(message.response?.subtype === "success");
-
-					return;
-				}
+				if (handleLine(line)) return;
 			}
+		});
+		child.stdout?.on("end", () => {
+			if (buffer.trim()) handleLine(buffer);
+
+			buffer = "";
 		});
 
 		child.stdin?.on("error", () => finish(false));

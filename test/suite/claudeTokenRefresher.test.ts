@@ -105,7 +105,7 @@ suite("claudeTokenRefresher", () => {
 		resetRefreshCooldown();
 		const exiting = fakeCli(null);
 		spawnStub.returns(exiting.child);
-		setImmediate(() => exiting.child.emit("exit", 1));
+		setImmediate(() => exiting.child.emit("close", 1));
 		assert.strictEqual(await refreshClaudeToken("/fake/claude"), false);
 
 		resetRefreshCooldown();
@@ -124,14 +124,36 @@ suite("claudeTokenRefresher", () => {
 		assert.strictEqual(await pending, true);
 	});
 
+	test("handles an answer without a trailing newline on stream end and sends SIGKILL on timeout", async () => {
+		const answer = JSON.stringify({ type: "control_response", response: { subtype: "success" } });
+		const { child } = fakeCli(null);
+		spawnStub.returns(child);
+		const pending = refreshClaudeToken("/fake/claude");
+		setImmediate(() => {
+			child.stdout.once("end", () => child.emit("close", 0));
+			child.stdout.write(answer);
+			child.emit("exit", 0);
+			child.stdout.end();
+		});
+		assert.strictEqual(await pending, true);
+
+		resetRefreshCooldown();
+		clock = sinon.useFakeTimers({ now: Date.now(), toFake: ["setTimeout", "clearTimeout"] });
+		const hung = fakeCli(null);
+		spawnStub.returns(hung.child);
+		const timedOut = refreshClaudeToken("/fake/claude");
+		await clock.tickAsync(30_000);
+		assert.strictEqual(await timedOut, false);
+		assert.ok(hung.child.kill.calledOnceWithExactly("SIGKILL"));
+	});
+
 	test("does nothing without a CLI, and not twice within the cooldown", async () => {
 		assert.strictEqual(await refreshClaudeToken(""), false);
 		assert.strictEqual(spawnStub.callCount, 0);
 
-		const { child } = fakeCli(() =>
+		spawnStub.callsFake(() => fakeCli(() =>
 			JSON.stringify({ type: "control_response", response: { subtype: "success" } }) + "\n",
-		);
-		spawnStub.returns(child);
+		).child);
 		clock = sinon.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
 		assert.strictEqual(await refreshClaudeToken("/fake/claude"), true);
 		assert.strictEqual(await refreshClaudeToken("/fake/claude"), false, "within the cooldown");

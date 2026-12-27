@@ -71,6 +71,7 @@ export function findCodexCli(extensionPath: string | undefined): string | undefi
 /** Resolves to the general Codex limits. Rejects when Codex cannot tell. */
 export async function readCodexRateLimits(cliPath: string): Promise<CodexAppServerLimits> {
 	return new Promise((resolve, reject) => {
+		let settled = false;
 		let buffer = "";
 
 		const child = spawn(cliPath, ["app-server"], {
@@ -79,21 +80,61 @@ export async function readCodexRateLimits(cliPath: string): Promise<CodexAppServ
 			windowsHide: true,
 		});
 
-		// Only the first call has an effect on the promise; later ones are harmless.
-		const stop = () => {
+		const stop = (signal?: NodeJS.Signals) => {
 			clearTimeout(timer);
-			child.kill();
+			child.stdin.end();
+			child.kill(signal);
 		};
-		const fail = (reason: string) => {
+		const succeed = (limits: CodexAppServerLimits) => {
+			if (settled) return;
+
+			settled = true;
 			stop();
+			resolve(limits);
+		};
+		const fail = (reason: string, signal?: NodeJS.Signals) => {
+			if (settled) return;
+
+			settled = true;
+			stop(signal);
 			reject(new Error(`Could not read usage from Codex: ${reason}`));
 		};
-		const send = (message: object) => child.stdin.write(JSON.stringify(message) + "\n");
+		const send = (message: object) => {
+			if (!settled) child.stdin.write(JSON.stringify(message) + "\n");
+		};
+		const handleLine = (line: string): boolean => {
+			const message = parseLine(line);
 
-		const timer = setTimeout(() => fail("it did not answer in time"), RATE_LIMITS_TIMEOUT_MS);
+			if (message?.id !== INITIALIZE_ID && message?.id !== RATE_LIMITS_ID) return false;
+
+			if (message.error) {
+				fail(message.error.message ?? "unknown error");
+
+				return true;
+			}
+
+			if (message.id === INITIALIZE_ID) {
+				send({ method: "initialized" });
+				send({ id: RATE_LIMITS_ID, method: "account/rateLimits/read" });
+
+				return false;
+			}
+
+			const limits = message.result?.rateLimitsByLimitId?.codex ?? message.result?.rateLimits;
+
+			if (limits) {
+				succeed(limits);
+			} else {
+				fail("unexpected answer");
+			}
+
+			return true;
+		};
+
+		const timer = setTimeout(() => fail("it did not answer in time", "SIGKILL"), RATE_LIMITS_TIMEOUT_MS);
 
 		child.on("error", (err) => fail(err.message));
-		child.on("exit", () => fail("it stopped unexpectedly"));
+		child.on("close", () => fail("it stopped unexpectedly"));
 		child.stdin.on("error", (err) => fail(err.message));
 		child.stdout.on("data", (chunk: Buffer | string) => {
 			buffer += chunk.toString();
@@ -102,25 +143,14 @@ export async function readCodexRateLimits(cliPath: string): Promise<CodexAppServ
 
 			buffer = lines.pop() ?? "";
 
-			for (const message of lines.map(parseLine)) {
-				if (message?.id !== INITIALIZE_ID && message?.id !== RATE_LIMITS_ID) continue;
-
-				if (message.error) {
-					fail(message.error.message ?? "unknown error");
-				} else if (message.id === INITIALIZE_ID) {
-					send({ method: "initialized" });
-					send({ id: RATE_LIMITS_ID, method: "account/rateLimits/read" });
-				} else {
-					const limits = message.result?.rateLimitsByLimitId?.codex ?? message.result?.rateLimits;
-
-					if (limits) {
-						stop();
-						resolve(limits);
-					} else {
-						fail("unexpected answer");
-					}
-				}
+			for (const line of lines) {
+				if (handleLine(line)) return;
 			}
+		});
+		child.stdout.on("end", () => {
+			if (buffer.trim()) handleLine(buffer);
+
+			buffer = "";
 		});
 
 		send({

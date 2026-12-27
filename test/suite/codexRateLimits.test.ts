@@ -85,12 +85,41 @@ suite("codexRateLimits", () => {
 
 		const exiting = fakeAppServer(() => null);
 		spawnStub.returns(exiting.child);
-		setImmediate(() => exiting.child.emit("exit", 1));
+		setImmediate(() => exiting.child.emit("close", 1));
 		await assert.rejects(readCodexRateLimits("/fake/codex"), /stopped unexpectedly/);
 
 		const broken = fakeAppServer(() => null);
 		spawnStub.returns(broken.child);
 		setImmediate(() => broken.child.emit("error", new Error("ENOENT")));
 		await assert.rejects(readCodexRateLimits("/fake/codex"), /ENOENT/);
+	});
+
+	test("stops after settling, flushes unterminated final output, and sends SIGKILL on timeout", async () => {
+		const codex = { primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: 1 }, secondary: null };
+		const { child } = fakeAppServer(() => null);
+		spawnStub.returns(child);
+		const pending = readCodexRateLimits("/fake/codex");
+		setImmediate(() => {
+			child.stdout.once("end", () => child.emit("close", 0));
+			child.stdout.write(JSON.stringify({ id: 1, result: {} }) + "\n");
+			child.stdout.write(JSON.stringify({ id: 2, result: { rateLimitsByLimitId: { codex } } }));
+			child.emit("exit", 0);
+			child.stdout.end();
+		});
+
+		assert.deepStrictEqual(await pending, codex);
+		assert.strictEqual(child.kill.callCount, 1, "does not kill twice on close");
+
+		const clock = sinon.useFakeTimers({ now: Date.now(), toFake: ["setTimeout", "clearTimeout"] });
+		try {
+			const hung = fakeAppServer(() => null);
+			spawnStub.returns(hung.child);
+			const timedOut = readCodexRateLimits("/fake/codex");
+			await clock.tickAsync(15_000);
+			await assert.rejects(timedOut, /did not answer in time/);
+			assert.ok(hung.child.kill.calledOnceWithExactly("SIGKILL"));
+		} finally {
+			clock.restore();
+		}
 	});
 });
