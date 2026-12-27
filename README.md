@@ -58,7 +58,7 @@ Clicking the status bar item opens the usage/settings page in your browser, or t
    - **Claude Code**: reads the macOS Keychain entry for service `"Claude Code-credentials"` (account = `$USER`). Falls back to `~/.claude/.credentials.json` (or `$CLAUDE_CONFIG_DIR/.credentials.json`) on non-macOS systems or if the keychain is unavailable.
    - **Codex / ChatGPT**: reads `~/.codex/auth.json` (or `$CODEX_HOME/auth.json`). Credentials that Codex keeps in the system keyring instead are not supported.
 3. The extension resolves usage data from the most reliable source available:
-   - **Claude API key auth**: `GET https://api.anthropic.com/v1/usage` with `start_time` / `end_time`. This endpoint currently answers 404, so the local estimate described under [Claude Fallback Behavior](#claude-fallback-behavior) is used
+   - **Claude API key auth**: Anthropic has no usage API for API keys, so the cost is estimated from the usage that Claude Code records in `~/.claude/projects` (see [Claude API Key Costs](#claude-api-key-costs))
    - **Claude OAuth auth**: `GET https://api.anthropic.com/api/oauth/usage` for 5-hour and 7-day utilization percentages and the monthly spend and limit. If the stored OAuth token has expired (its `expiresAt`), it is renewed first by Claude Code itself: the `claude` CLI is started in stream-json mode, asked to `initialize` (which loads and refreshes its stored credentials, without any model request) and stopped. The expired token is never sent; if it cannot be renewed the status shows that the sign-in expired.
    - **OpenAI API key auth**: `GET https://api.openai.com/v1/usage?date=YYYY-MM-DD` plus `GET /v1/dashboard/billing/subscription`
    - **Codex ChatGPT OAuth auth**: asks Codex itself: the `codex` CLI (the one bundled with the ChatGPT extension, or else an installed one) is started as an app server, asked for `account/rateLimits/read` (no model request) and stopped. If that fails, the extension searches `~/.codex/sessions/` recursively for the most recently modified `.jsonl` file that has a `rate_limits` snapshot and uses its `300` minute and `10080` minute windows. Windows of other lengths are not shown
@@ -77,9 +77,9 @@ Clicking the status bar item opens the usage/settings page in your browser, or t
 
 Claude Code normally keeps the stored OAuth token fresh on its own. When it authenticates another way — for example with a long-lived `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`, which is also what the Claude agent in VS Code's chat can use — nothing renews the stored token, and it expires after a few hours. The extension then renews it through the `claude` CLI (the one bundled with the Claude Code extension, or else one found on `PATH` or in `~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin`, `/usr/local/bin`), started without `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` so that it uses the stored credentials. At most one attempt is made every 5 minutes. If the renewal fails, send a message in Claude Code to renew the token.
 
-### Claude Fallback Behavior
+### Claude API Key Costs
 
-When the Claude APIs do not provide usable usage data, the extension falls back to local Claude project JSONL files where possible. This fallback can estimate USD usage for API-key based workflows, but it does not help OAuth percentage mode when no percentage snapshot is available.
+With an API key, the USD figures only cover what Claude Code did on this machine, as recorded in its local project JSONL files. They are estimates (see [Cost Estimation](#cost-estimation)).
 
 ### 5-Hour Window (OpenAI API Key Mode)
 
@@ -104,7 +104,7 @@ If you want to stop seeing that warning, run `Trusted Domains: Manage Trusted Do
 
 ### Cost Estimation
 
-When the API response does not include a pre-computed cost field, costs are estimated using hardcoded list pricing:
+Costs of API-key based accounts are estimated using hardcoded list pricing:
 
 - **Anthropic**: the [list price](https://platform.claude.com/docs/en/about-claude/pricing) of the model that each response came from, including cache reads and writes and fast mode. Unknown models are priced as Claude Sonnet 4 ($3 / 1M input, $15 / 1M output). The prices are in `src/claudePricing.ts`.
 - **OpenAI**: GPT-4o is assumed ($5 / 1M input, $15 / 1M output).

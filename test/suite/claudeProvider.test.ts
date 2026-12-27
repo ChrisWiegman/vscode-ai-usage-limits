@@ -135,37 +135,8 @@ suite("ClaudeProvider", () => {
 	});
 
 	// -------------------------------------------------------------------------
-	// fetchBudget – cost extraction
+	// fetchBudget – usage extraction
 	// -------------------------------------------------------------------------
-
-	test("uses pre-computed total_cost from API response", async () => {
-		fetchStub.resolves(fakeResponse({ total_cost: 2.5 }));
-		const budget = await provider.fetchBudget("sk-ant-api03-test");
-		assert.ok(budget.fiveHour !== null);
-		assert.strictEqual(budget.fiveHour!.used, 2.5);
-	});
-
-	test("uses cost from data array entries", async () => {
-		fetchStub.resolves(fakeResponse({ data: [{ cost: 1.25 }, { cost: 0.75 }] }));
-		const budget = await provider.fetchBudget("sk-ant-api03-test");
-		assert.ok(budget.fiveHour !== null);
-		assert.ok(Math.abs(budget.fiveHour!.used - 2.0) < 0.001);
-	});
-
-	test("estimates cost from token counts when no cost field", async () => {
-		// 1M input × $3 + 0.5M output × $15 = $3 + $7.5 = $10.50
-		fetchStub.resolves(fakeResponse({ data: [{ input_tokens: 1_000_000, output_tokens: 500_000 }] }));
-		const budget = await provider.fetchBudget("sk-ant-api03-test");
-		assert.ok(budget.fiveHour !== null);
-		assert.ok(Math.abs(budget.fiveHour!.used - 10.5) < 0.01);
-	});
-
-	test("returns zero cost for empty response", async () => {
-		fetchStub.resolves(fakeResponse({}));
-		const budget = await provider.fetchBudget("sk-ant-api03-test");
-		assert.ok(budget.fiveHour !== null);
-		assert.strictEqual(budget.fiveHour!.used, 0);
-	});
 
 	test("uses Claude OAuth usage endpoint for 5h/7d utilization percentages", async () => {
 		fetchStub.onFirstCall().resolves(
@@ -282,8 +253,7 @@ suite("ClaudeProvider", () => {
 		assert.strictEqual(status.budget!.oneWeek, null);
 	});
 
-	test("falls back to local Claude project JSONL when usage API is unavailable", async () => {
-		fetchStub.resolves(fakeResponse({ error: "forbidden" }, 403));
+	test("estimates API-key costs from local Claude project JSONL, without any request", async () => {
 		existsSyncStub.returns(true);
 		readdirSyncStub.returns([fakeDirent("session.jsonl", false)]);
 		readFileSyncStub.returns(
@@ -312,10 +282,10 @@ suite("ClaudeProvider", () => {
 		assert.strictEqual(budget.oneWeek!.unit, "usd");
 		assert.ok(Math.abs(budget.fiveHour!.used - 0.6) < 0.0001);
 		assert.ok(Math.abs(budget.oneWeek!.used - 1.2) < 0.0001);
+		assert.strictEqual(fetchStub.callCount, 0);
 	});
 
 	test("skips session files last written before the 7-day window", async () => {
-		fetchStub.resolves(fakeResponse({}, 404));
 		existsSyncStub.returns(true);
 		readdirSyncStub.returns([fakeDirent("old.jsonl", false)]);
 		stubForSource(fs, "statSync").returns({ mtimeMs: Date.now() - 8 * 24 * 60 * 60 * 1000 });

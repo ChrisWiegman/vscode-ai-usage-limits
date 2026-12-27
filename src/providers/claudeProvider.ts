@@ -10,8 +10,9 @@
  *  2. File fallback  – ~/.claude/.credentials.json (same JSON structure), or
  *     the same file in $CLAUDE_CONFIG_DIR.
  *
- * The resolved token is then used as a Bearer token (OAuth) or x-api-key
- * header (API key starting with "sk-ant-api") to call Anthropic's usage API.
+ * An OAuth token is then used as a Bearer token to call Anthropic's usage API.
+ * For an API key there is no such API: its costs are estimated from the usage
+ * that Claude Code records in its session files.
  *
  * An expired OAuth token is renewed through Claude Code first (see
  * claudeTokenRefresher.ts); if it cannot be, the status says so instead of
@@ -32,7 +33,6 @@ import { BudgetInfo, MonthlySpend, ProviderStatus, UsagePeriod } from "../types"
 
 const EXTENSION_ID = "anthropic.claude-code";
 const API_BASE = "https://api.anthropic.com";
-const ANTHROPIC_VERSION = "2023-06-01";
 const OAUTH_BETA = "oauth-2025-04-20";
 
 /** The macOS Keychain service name used by claude-code. */
@@ -60,16 +60,6 @@ export const REJECTED_TOKEN_MESSAGE =
 
 /** A token this close to expiry is treated as expired. */
 const EXPIRY_MARGIN_MS = 60_000;
-
-/** Shape of the Anthropic usage API response we care about. */
-interface AnthropicUsageResponse {
-	data?: Array<{
-		input_tokens?: number;
-		output_tokens?: number;
-		cost?: number;
-	}>;
-	total_cost?: number;
-}
 
 interface ClaudeOAuthUsageWindow {
 	utilization?: number | null;
@@ -248,18 +238,9 @@ export class ClaudeProvider {
 		const fiveHoursAgo = new Date(now.getTime() - 5 * 60 * 60 * 1000);
 		const oneWeekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
 
-		const [fiveHour, oneWeek] = await Promise.all([
-			this.fetchPeriod(accessToken, fiveHoursAgo, now),
-			this.fetchPeriod(accessToken, oneWeekAgo, now),
-		]);
-
-		if (fiveHour === null && oneWeek === null) {
-			const fallback = await this.readBudgetFromClaudeProjects(fiveHoursAgo, oneWeekAgo, now);
-
-			if (fallback) return fallback;
-		}
-
-		return { fiveHour, oneWeek };
+		// There is no usage API for API keys, so estimate from what Claude Code
+		// recorded locally.
+		return (await this.readBudgetFromClaudeProjects(fiveHoursAgo, oneWeekAgo, now)) ?? { fiveHour: null, oneWeek: null };
 	}
 
 	private async fetchOAuthUsage(accessToken: string): Promise<BudgetInfo | null> {
@@ -345,30 +326,6 @@ export class ClaudeProvider {
 			oneWeek: { used: oneWeekCost, limit: null, unit: "usd" },
 		};
 	}
-
-	private async fetchPeriod(
-		token: string,
-		start: Date,
-		end: Date,
-	): Promise<UsagePeriod | null> {
-		const params = new URLSearchParams({
-			start_time: start.toISOString(),
-			end_time: end.toISOString(),
-		});
-
-		const url = `${API_BASE}/v1/usage?${params.toString()}`;
-		const response = await fetchWithRetry(url, { headers: buildHeaders(token) });
-
-		if (!response.ok) {
-			// Non-success responses other than 429 (which fetchWithRetry converts to
-			// a thrown RateLimitError) fall through to the local-file fallback.
-			return null;
-		}
-
-		const data = (await response.json()) as AnthropicUsageResponse;
-
-		return { used: extractAnthropicCost(data), limit: null };
-	}
 }
 
 // ---------------------------------------------------------------------------
@@ -412,37 +369,6 @@ export function extractCredential(raw: string): StoredCredential | undefined {
 /** True when the store says the token has expired (or is about to). Unknown expiry is not expired. */
 export function isExpired(credential: StoredCredential, now = Date.now()): boolean {
 	return credential.expiresAt !== undefined && credential.expiresAt - EXPIRY_MARGIN_MS <= now;
-}
-
-function buildHeaders(token: string): Record<string, string> {
-	// Direct API keys look like "sk-ant-api03-…"; OAuth tokens "sk-ant-oat01-…"
-	const isApiKey = token.startsWith("sk-ant-api");
-
-	return {
-		"Content-Type": "application/json",
-		"anthropic-version": ANTHROPIC_VERSION,
-		...(isApiKey
-			? { "x-api-key": token }
-			: { Authorization: `Bearer ${token}` }),
-	};
-}
-
-function extractAnthropicCost(data: AnthropicUsageResponse): number {
-	if (typeof data.total_cost === "number") {
-		return data.total_cost;
-	}
-
-	if (Array.isArray(data.data)) {
-		return data.data.reduce((sum, entry) => {
-			if (typeof entry.cost === "number") {
-				return sum + entry.cost;
-			}
-
-			return sum + estimateClaudeCost(entry);
-		}, 0);
-	}
-
-	return 0;
 }
 
 function extractOAuthUsagePeriod(window: ClaudeOAuthUsageWindow | null | undefined): UsagePeriod | null {
