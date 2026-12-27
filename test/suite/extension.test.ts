@@ -24,6 +24,7 @@ suite("extension activation", () => {
 	let setRefreshInfoStub: sinon.SinonStub;
 	let onDidChangeFn: (()=> void) | undefined;
 	let onDidChangeSessionsFn: (()=> void) | undefined;
+	let onDidChangeWindowStateFn: ((state: { focused: boolean })=> void) | undefined;
 
 	setup(() => {
 		sandbox = sinon.createSandbox();
@@ -64,6 +65,11 @@ suite("extension activation", () => {
 		});
 		sandbox.stub(vscode.authentication, "onDidChangeSessions").get(() => (fn: ()=> void) => {
 			onDidChangeSessionsFn = fn;
+			return { dispose: noop };
+		});
+
+		sandbox.stub(vscode.window, "onDidChangeWindowState").get(() => (fn: (state: { focused: boolean })=> void) => {
+			onDidChangeWindowStateFn = fn;
 			return { dispose: noop };
 		});
 
@@ -219,6 +225,41 @@ suite("extension activation", () => {
 		const status = updateClaudeStub.lastCall.args[0] as ProviderStatus;
 		assert.ok(status.error?.includes("timed out"), String(status.error));
 		assert.strictEqual(status.authenticated, true);
+	});
+
+	test("checks for a sign-in when the window gets focus, only while signed out", async () => {
+		openaiStatus = { available: true, authenticated: false, budget: null, error: null };
+		await extensionModule.activate(fakeContext());
+
+		onDidChangeWindowStateFn!({ focused: false });
+		await fakeClock.tickAsync(5_000);
+		assert.strictEqual(getOpenAIStatusStub.callCount, 1);
+
+		openaiStatus = { ...openaiStatus, authenticated: true };
+		onDidChangeWindowStateFn!({ focused: true });
+		await fakeClock.tickAsync(5_000);
+		assert.strictEqual(getOpenAIStatusStub.callCount, 2);
+
+		onDidChangeWindowStateFn!({ focused: true });
+		await fakeClock.tickAsync(5_000);
+		assert.strictEqual(getOpenAIStatusStub.callCount, 2, "signed in now");
+	});
+
+	test("catches up on focus after the computer slept, and polls 5 minutes after that", async () => {
+		await extensionModule.activate(fakeContext());
+
+		// The clock moves on, but timers do not.
+		fakeClock.setSystemTime(Date.now() + 60 * 60 * 1000);
+		onDidChangeWindowStateFn!({ focused: true });
+		await fakeClock.tickAsync(0);
+		assert.strictEqual(getClaudeStatusStub.callCount, 2);
+		const next = setRefreshInfoStub.lastCall.args[1] as Date;
+		assert.strictEqual(next.getTime() - Date.now(), 5 * 60 * 1000);
+
+		await fakeClock.tickAsync(5 * 60 * 1000 - 1);
+		assert.strictEqual(getClaudeStatusStub.callCount, 2);
+		await fakeClock.tickAsync(1);
+		assert.strictEqual(getClaudeStatusStub.callCount, 3);
 	});
 
 	test("Refresh Now fetches again when a refresh is already running", async () => {

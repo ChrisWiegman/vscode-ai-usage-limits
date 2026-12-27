@@ -14,7 +14,7 @@ A VS Code extension that shows your **Claude** and **Codex** usage in the status
 - Shows clear states for **Please log in**, **loading**, **No usage yet**, and **error**
 - Keeps showing the last known usage, marked with `⚠`, for up to an hour when a refresh fails
 - Tooltip shows detailed breakdown, reset times when available, and refresh timing
-- Auto-refreshes every 5 minutes and whenever authentication sessions change
+- Auto-refreshes every 5 minutes, whenever authentication sessions change, and when you return to the window after signing in or after the computer slept
 
 ## Requirements
 

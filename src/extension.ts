@@ -8,6 +8,9 @@ import { ProviderStatus } from "./types";
 /** How often (ms) to poll for updated budget information. */
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 
+/** A poll this late did not just get delayed: the computer was asleep. */
+const POLL_OVERDUE_MS = 10_000;
+
 /** Upper bound for one provider's status. Has to leave room for renewing an
  *  expired Claude token (up to 30s) before the usage request itself. */
 const PROVIDER_TIMEOUT_MS = 60_000;
@@ -103,6 +106,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	// are irrelevant — only auth-session changes warrant a refresh.
 	let allCompanionsAvailable = false;
 
+	// Whether an installed companion still needs signing in to.
+	let signedOut = false;
+
 	// Set on deactivation. A refresh that is still in flight then must not touch
 	// the disposed status bar item or output channel.
 	let disposed = false;
@@ -162,6 +168,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 			const anyUnavailable = !claudeStatus.available || !openaiStatus.available;
 
 			allCompanionsAvailable = !anyUnavailable;
+			signedOut = [claudeStatus, openaiStatus].some((status) => status.available && !status.authenticated);
 
 			return anyUnavailable;
 		})();
@@ -220,12 +227,34 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
 	// Periodic refresh. Started before the initial fetch so that a deactivation
 	// during that fetch already finds the timer among the subscriptions.
-	const timer = setInterval(() => {
-		nextPollAt = new Date(Date.now() + REFRESH_INTERVAL_MS);
-		void refresh();
-	}, REFRESH_INTERVAL_MS);
+	let timer: ReturnType<typeof setInterval> | undefined;
 
+	const startPolling = (): void => {
+		clearInterval(timer);
+		nextPollAt = new Date(Date.now() + REFRESH_INTERVAL_MS);
+		timer = setInterval(() => {
+			nextPollAt = new Date(Date.now() + REFRESH_INTERVAL_MS);
+			void refresh();
+		}, REFRESH_INTERVAL_MS);
+	};
+
+	startPolling();
 	context.subscriptions.push({ dispose: () => clearInterval(timer) });
+
+	// The companions do not announce a sign-in, and timers stand still while the
+	// computer sleeps. Coming back to the window is a good moment to catch up.
+	context.subscriptions.push(
+		vscode.window.onDidChangeWindowState(({ focused }) => {
+			if (!focused) return;
+
+			if (Date.now() > nextPollAt.getTime() + POLL_OVERDUE_MS) {
+				startPolling();
+				void refresh();
+			} else if (signedOut) {
+				debouncedRefresh();
+			}
+		}),
+	);
 
 	// Initial fetch
 	const anyUnavailable = await refresh();
