@@ -184,6 +184,11 @@ function serializePeriod(p: UsagePeriod): SerializedPeriod {
 }
 
 function deserializePeriod(p: SerializedPeriod): UsagePeriod {
+	if (!Number.isFinite(p.used) || (p.limit !== null && !Number.isFinite(p.limit)) ||
+		(p.unit !== undefined && p.unit !== "usd" && p.unit !== "percent")) {
+		throw new Error("Invalid cached usage period");
+	}
+
 	const period: UsagePeriod = { used: p.used, limit: p.limit, unit: p.unit };
 
 	if (p.resetsAt) {
@@ -206,7 +211,7 @@ function serializeBudget(b: BudgetInfo): SerializedBudget {
 
 function deserializeBudget(b: SerializedBudget): BudgetInfo {
 	return {
-		fiveHour: b.fiveHour ? deserializePeriod(b.fiveHour) : null,
-		oneWeek: b.oneWeek ? deserializePeriod(b.oneWeek) : null,
+		fiveHour: b.fiveHour === null ? null : deserializePeriod(b.fiveHour),
+		oneWeek: b.oneWeek === null ? null : deserializePeriod(b.oneWeek),
 	};
 }

@@ -54,6 +54,15 @@ suite("sharedCache", () => {
 		assert.strictEqual(readCache("somekey"), null);
 	});
 
+	test("ignores malformed budgets before they reach the status bar", () => {
+		const fetchedAt = new Date().toISOString();
+
+		for (const fiveHour of [undefined, false, { used: "42", limit: 100 }, { used: 42, limit: "100" }, { used: 42, limit: null, unit: "tokens" }]) {
+			readFileSyncStub.returns(JSON.stringify({ mykey: { fetchedAt, budget: { fiveHour, oneWeek: null } } }));
+			assert.strictEqual(readCache("mykey"), null);
+		}
+	});
+
 	test("returns null when the cache entry is stale", () => {
 		const staleTime = new Date(Date.now() - CACHE_TTL_MS - 1000).toISOString();
 		const file = { mykey: { fetchedAt: staleTime, budget: { fiveHour: { used: 10, limit: 100, unit: "percent" }, oneWeek: null } } };
