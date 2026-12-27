@@ -5,23 +5,42 @@ import { MonthlySpend, ProviderStatus, UsagePeriod } from "./types";
 const DOLLAR = "$";
 const CLAUDE_ICON = "✳";
 const CODEX_ICON = "◎";
+const GEMINI_ICON = "✦";
+
+/** A provider that is on display. */
+interface Shown {
+	icon: string;
+	label: string;
+	command: string;
+	status: ProviderStatus;
+}
 
 export class StatusBarManager implements vscode.Disposable {
 	private readonly item: vscode.StatusBarItem;
 	private readonly errorCommand: string;
 	private readonly claudeCommand: string;
 	private readonly openaiCommand: string;
-	private readonly bothCommand: string;
+	private readonly severalCommand: string;
+	private readonly geminiCommand: string;
 	private lastRefreshed: Date | undefined;
 	private nextRefreshAt: Date | undefined;
 	private claudeStatus: ProviderStatus | null = null;
 	private openaiStatus: ProviderStatus | null = null;
+	private geminiStatus: ProviderStatus | null = null;
 
-	constructor(errorCommand: string, claudeCommand: string, openaiCommand: string, bothCommand: string) {
+	/** `severalCommand` is used while more than one provider is shown. */
+	constructor(
+		errorCommand: string,
+		claudeCommand: string,
+		openaiCommand: string,
+		severalCommand: string,
+		geminiCommand: string,
+	) {
 		this.errorCommand = errorCommand;
 		this.claudeCommand = claudeCommand;
 		this.openaiCommand = openaiCommand;
-		this.bothCommand = bothCommand;
+		this.severalCommand = severalCommand;
+		this.geminiCommand = geminiCommand;
 
 		this.item = vscode.window.createStatusBarItem(
 			"ai-limits",
@@ -48,68 +67,53 @@ export class StatusBarManager implements vscode.Disposable {
 		this.render();
 	}
 
-	private render(): void {
-		const claudeAvailable = this.claudeStatus !== null && this.claudeStatus.available;
-		const openaiAvailable = this.openaiStatus !== null && this.openaiStatus.available;
+	updateGemini(status: ProviderStatus): void {
+		this.geminiStatus = withLastKnownBudget(status, this.geminiStatus);
 
-		if (!claudeAvailable && !openaiAvailable) {
+		this.render();
+	}
+
+	private render(): void {
+		const shown = this.shownProviders();
+
+		if (shown.length === 0) {
 			this.item.hide();
 
 			return;
 		}
 
-		const parts: string[] = [];
-
-		if (claudeAvailable) {
-			parts.push(this.buildText(CLAUDE_ICON, this.claudeStatus!));
-		}
-
-		if (openaiAvailable) {
-			parts.push(this.buildText(CODEX_ICON, this.openaiStatus!));
-		}
-
-		this.item.text = parts.join("  ");
-		this.item.tooltip = this.buildCombinedTooltip(claudeAvailable, openaiAvailable);
-		this.item.command = this.resolveCommand(claudeAvailable, openaiAvailable);
+		this.item.text = shown.map(({ icon, status }) => this.buildText(icon, status)).join("  ");
+		this.item.tooltip = this.buildCombinedTooltip(shown);
+		this.item.command = this.resolveCommand(shown);
 
 		this.item.show();
 	}
 
-	private resolveCommand(claudeAvailable: boolean, openaiAvailable: boolean): string {
-		const claudeHasError = claudeAvailable && Boolean(this.claudeStatus?.error);
-		const openaiHasError = openaiAvailable && Boolean(this.openaiStatus?.error);
+	private shownProviders(): Shown[] {
+		const all = [
+			{ icon: CLAUDE_ICON, label: "Claude", command: this.claudeCommand, status: this.claudeStatus },
+			{ icon: CODEX_ICON, label: "Codex", command: this.openaiCommand, status: this.openaiStatus },
+			{ icon: GEMINI_ICON, label: "Gemini", command: this.geminiCommand, status: this.geminiStatus },
+		];
 
-		if (claudeHasError || openaiHasError) {
+		return all.filter((provider): provider is Shown => provider.status?.available === true);
+	}
+
+	private resolveCommand(shown: Shown[]): string {
+		if (shown.some(({ status }) => status.error)) {
 			return this.errorCommand;
 		}
 
-		if (claudeAvailable && !openaiAvailable) {
-			return this.claudeCommand;
-		}
-
-		if (!claudeAvailable && openaiAvailable) {
-			return this.openaiCommand;
-		}
-
-		return this.bothCommand;
+		return shown.length === 1 ? shown[0].command : this.severalCommand;
 	}
 
-	private buildCombinedTooltip(claudeAvailable: boolean, openaiAvailable: boolean): vscode.MarkdownString {
-		if (claudeAvailable && !openaiAvailable) {
-			return this.buildTooltip("Claude", this.claudeStatus!);
-		}
-
-		if (!claudeAvailable && openaiAvailable) {
-			return this.buildTooltip("Codex", this.openaiStatus!);
-		}
-
-		const claudeMd = this.buildTooltip("Claude", this.claudeStatus!);
-		const openaiMd = this.buildTooltip("Codex", this.openaiStatus!);
+	private buildCombinedTooltip(shown: Shown[]): vscode.MarkdownString {
 		const combined = new vscode.MarkdownString();
 
 		combined.isTrusted = false;
-
-		combined.appendMarkdown(claudeMd.value + "\n\n---\n\n" + openaiMd.value);
+		combined.appendMarkdown(
+			shown.map(({ label, status }) => this.buildTooltip(label, status).value).join("\n\n---\n\n"),
+		);
 
 		return combined;
 	}

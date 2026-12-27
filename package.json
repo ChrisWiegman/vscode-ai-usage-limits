@@ -1,7 +1,7 @@
 {
   "name": "ai-usage-limits",
   "displayName": "AI Usage Limits",
-  "description": "Shows Claude and Codex usage budgets in the VS Code status bar using existing extension logins",
+  "description": "Shows Claude, Codex and Gemini usage budgets in the VS Code status bar using existing extension logins",
   "version": "0.4.5",
   "publisher": "chriswiegman",
   "license": "MIT",
@@ -33,6 +33,8 @@
     "anthropic",
     "openai",
     "codex",
+    "gemini",
+    "antigravity",
     "budget",
     "usage"
   ],
@@ -52,7 +54,18 @@
         "command": "ai-limits.refresh",
         "title": "AI Limits: Refresh Now"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "AI Usage Limits",
+      "properties": {
+        "ai-limits.antigravity.enabled": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "markdownDescription": "Show the Gemini usage of the [Google Antigravity](https://marketplace.visualstudio.com/items?itemName=Google.google-antigravity) extension, by running its own `agy usage` command every 5 minutes. Google's terms allow headless use of `agy`, but its support has said that running it from other applications is not supported on consumer plans. Google can suspend Antigravity access when it finds that its terms are violated, so turn this on at your own discretion."
+        }
+      }
+    }
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",

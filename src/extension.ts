@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { ANTIGRAVITY_SETTING, AntigravityProvider } from "./providers/antigravityProvider";
 import { ClaudeProvider } from "./providers/claudeProvider";
 import { OpenAIProvider } from "./providers/openaiProvider";
 import { clearCache } from "./sharedCache";
@@ -18,10 +19,14 @@ const PROVIDER_TIMEOUT_MS = 60_000;
 const SHOW_OUTPUT_COMMAND = "ai-limits.showOutput";
 const OPEN_CLAUDE_SETTINGS_COMMAND = "ai-limits.openClaudeSettings";
 const OPEN_OPENAI_SETTINGS_COMMAND = "ai-limits.openOpenAISettings";
+const OPEN_GEMINI_SETTINGS_COMMAND = "ai-limits.openGeminiSettings";
 const OPEN_SETTINGS_COMMAND = "ai-limits.openSettings";
 const REFRESH_COMMAND = "ai-limits.refresh";
 const CLAUDE_SETTINGS_URL = "https://claude.ai/settings/usage";
 const OPENAI_SETTINGS_URL = "https://chatgpt.com/codex/settings/usage";
+
+/** Contributed by the Antigravity extension. Its usage page is in there, not on the web. */
+const ANTIGRAVITY_SETTINGS_COMMAND = "antigravity.openSettings";
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
 	// Create the output channel first so any early error can be logged.
@@ -38,6 +43,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 			OPEN_CLAUDE_SETTINGS_COMMAND,
 			OPEN_OPENAI_SETTINGS_COMMAND,
 			OPEN_SETTINGS_COMMAND,
+			OPEN_GEMINI_SETTINGS_COMMAND,
 		);
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
@@ -51,6 +57,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
 	const claude = new ClaudeProvider();
 	const openai = new OpenAIProvider();
+	const gemini = new AntigravityProvider();
+
+	// Which providers are on display, for the menu of usage pages.
+	const shown = { claude: true, openai: true, gemini: gemini.isEnabled() };
 
 	// In-flight guard: if a refresh is already running, callers join the existing
 	// promise rather than starting a duplicate set of API calls.
@@ -65,15 +75,19 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 			vscode.commands.registerCommand(OPEN_OPENAI_SETTINGS_COMMAND, () =>
 				vscode.env.openExternal(vscode.Uri.parse(OPENAI_SETTINGS_URL)),
 			),
+			vscode.commands.registerCommand(OPEN_GEMINI_SETTINGS_COMMAND, () =>
+				vscode.commands.executeCommand(ANTIGRAVITY_SETTINGS_COMMAND),
+			),
 			vscode.commands.registerCommand(OPEN_SETTINGS_COMMAND, async () => {
 				const items = [
-					{ label: "Claude", description: "Open Claude usage settings", url: CLAUDE_SETTINGS_URL },
-					{ label: "Codex", description: "Open Codex usage settings", url: OPENAI_SETTINGS_URL },
-				];
+					{ label: "Claude", description: "Open Claude usage settings", command: OPEN_CLAUDE_SETTINGS_COMMAND, shown: shown.claude },
+					{ label: "Codex", description: "Open Codex usage settings", command: OPEN_OPENAI_SETTINGS_COMMAND, shown: shown.openai },
+					{ label: "Gemini", description: "Open Antigravity settings", command: OPEN_GEMINI_SETTINGS_COMMAND, shown: shown.gemini },
+				].filter((item) => item.shown);
 				const choice = await vscode.window.showQuickPick(items, { placeHolder: "Open usage settings for…" });
 
 				if (choice) {
-					await vscode.env.openExternal(vscode.Uri.parse(choice.url));
+					await vscode.commands.executeCommand(choice.command);
 				}
 			}),
 			vscode.commands.registerCommand(REFRESH_COMMAND, async () => {
@@ -102,7 +116,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	statusBar.updateClaude(loadingStatus);
 	statusBar.updateOpenAI(loadingStatus);
 
-	// Once both companion extensions are confirmed present, extension-list changes
+	if (gemini.isEnabled()) statusBar.updateGemini(loadingStatus);
+
+	// Once all companion extensions are confirmed present, extension-list changes
 	// are irrelevant — only auth-session changes warrant a refresh.
 	let allCompanionsAvailable = false;
 
@@ -128,8 +144,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 			statusBar.setRefreshInfo(new Date(), nextPollAt);
 
 			// Each provider is shown as soon as it answers, so a slow one does not
-			// hold back the other.
-			const [claudeStatus, openaiStatus] = await Promise.all([
+			// hold back the others.
+			const [claudeStatus, openaiStatus, geminiStatus] = await Promise.all([
 				statusOf(claude, "Claude").then((status) => {
 					if (!disposed) statusBar.updateClaude(status);
 
@@ -140,10 +156,21 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
 					return status;
 				}),
+				statusOf(gemini, "Gemini").then((status) => {
+					if (!disposed) statusBar.updateGemini(status);
+
+					return status;
+				}),
 			]);
 
 			if (disposed) return false;
 
+			shown.claude = claudeStatus.available;
+			shown.openai = openaiStatus.available;
+			shown.gemini = geminiStatus.available;
+
+			// Turned off, Gemini is neither missing nor worth a line in the log.
+			const geminiEnabled = gemini.isEnabled();
 			const timestamp = new Date().toLocaleTimeString();
 
 			output.appendLine(`[${timestamp}] Claude: available=${claudeStatus.available} authenticated=${claudeStatus.authenticated} budget=${JSON.stringify(claudeStatus.budget)} error=${claudeStatus.error ?? "none"}`);
@@ -165,10 +192,23 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 				output.appendLine(`[${timestamp}] Codex: no credentials found — please log in`);
 			}
 
-			const anyUnavailable = !claudeStatus.available || !openaiStatus.available;
+			if (geminiEnabled) {
+				output.appendLine(`[${timestamp}] Gemini: available=${geminiStatus.available} authenticated=${geminiStatus.authenticated} budget=${JSON.stringify(geminiStatus.budget)} error=${geminiStatus.error ?? "none"}`);
+
+				if (geminiStatus.error) {
+					output.appendLine(`[${timestamp}] Gemini error: ${geminiStatus.error}`);
+				} else if (!geminiStatus.available) {
+					output.appendLine(`[${timestamp}] Gemini (google.google-antigravity) extension not found — status bar item hidden`);
+				} else if (!geminiStatus.authenticated) {
+					output.appendLine(`[${timestamp}] Gemini: not signed in to Antigravity — please log in`);
+				}
+			}
+
+			const anyUnavailable = !claudeStatus.available || !openaiStatus.available
+				|| (geminiEnabled && !geminiStatus.available);
 
 			allCompanionsAvailable = !anyUnavailable;
-			signedOut = [claudeStatus, openaiStatus].some((status) => status.available && !status.authenticated);
+			signedOut = [claudeStatus, openaiStatus, geminiStatus].some((status) => status.available && !status.authenticated);
 
 			return anyUnavailable;
 		})();
@@ -214,7 +254,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	// that fires during startup before our listener is registered.
 	context.subscriptions.push(
 		vscode.extensions.onDidChange(() => {
-			// Once both companions are confirmed present, extension-list changes are
+			// Once all companions are confirmed present, extension-list changes are
 			// not actionable — skip them to avoid unnecessary API calls.
 			if (!allCompanionsAvailable) debouncedRefresh();
 		}),
@@ -223,6 +263,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	// Refresh when authentication sessions change (user signs in/out)
 	context.subscriptions.push(
 		vscode.authentication.onDidChangeSessions(debouncedRefresh),
+	);
+
+	context.subscriptions.push(
+		vscode.workspace.onDidChangeConfiguration(async (event) => {
+			if (!event.affectsConfiguration(ANTIGRAVITY_SETTING)) return;
+
+			// A refresh that is already running may have seen the old value.
+			await activeRefreshPromise;
+			await refresh();
+		}),
 	);
 
 	// Periodic refresh. Started before the initial fetch so that a deactivation
@@ -261,8 +311,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
 	// One-time delayed retry: onStartupFinished does not guarantee all
 	// extensions are registered yet. Only schedule when a companion extension
-	// (Claude or Codex) was missing from the initial check, so we don't retry
-	// needlessly when both were already visible.
+	// was missing from the initial check, so we don't retry needlessly when all
+	// were already visible.
 	if (anyUnavailable && !disposed) {
 		const startupRetry = setTimeout(() => {
 			void refresh();

@@ -18,6 +18,7 @@ suite("StatusBarManager", () => {
 			"ai-limits.openClaudeSettings",
 			"ai-limits.openOpenAISettings",
 			"ai-limits.openSettings",
+			"ai-limits.openGeminiSettings",
 		);
 	});
 
@@ -310,6 +311,26 @@ suite("StatusBarManager", () => {
 		});
 		assert.ok(!item.hidden);
 		assert.ok(item.text.includes("5h: 3%"), `expected OpenAI data in "${item.text}"`);
+	});
+
+	test("shows Gemini alone with its own command, and after the others with the menu", () => {
+		const gemini = percentStatus(minutesFromNow(-1), minutesFromNow(60));
+
+		manager.updateClaude(notAvailable());
+		manager.updateOpenAI(notAvailable());
+		manager.updateGemini(gemini);
+		assert.strictEqual(item.text, "✦ 5h: 40% 7d: 7%");
+		assert.strictEqual(item.command, "ai-limits.openGeminiSettings");
+
+		manager.updateClaude(gemini);
+		manager.updateOpenAI(gemini);
+		assert.strictEqual(item.text, "✳ 5h: 40% 7d: 7%  ◎ 5h: 40% 7d: 7%  ✦ 5h: 40% 7d: 7%");
+		assert.strictEqual(item.command, "ai-limits.openSettings");
+		const headings = tooltipValue(item.tooltip).match(/### \w+/g);
+		assert.deepStrictEqual(headings, ["### Claude", "### Codex", "### Gemini"]);
+
+		manager.updateGemini(failure);
+		assert.strictEqual(item.command, "ai-limits.showOutput");
 	});
 
 	// -------------------------------------------------------------------------

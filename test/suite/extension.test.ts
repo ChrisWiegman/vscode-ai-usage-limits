@@ -4,6 +4,7 @@ import * as vscode from "vscode";
 import * as extensionModule from "../../src/extension";
 import sharedCache = require("../../src/sharedCache");
 import { StatusBarManager } from "../../src/statusBarManager";
+import { AntigravityProvider } from "../../src/providers/antigravityProvider";
 import { ClaudeProvider } from "../../src/providers/claudeProvider";
 import { OpenAIProvider } from "../../src/providers/openaiProvider";
 import { ProviderStatus } from "../../src/types";
@@ -19,11 +20,16 @@ suite("extension activation", () => {
 	let openaiStatus: ProviderStatus;
 	let getClaudeStatusStub: sinon.SinonStub;
 	let getOpenAIStatusStub: sinon.SinonStub;
+	let geminiStatus: ProviderStatus;
+	let geminiEnabled: boolean;
+	let getGeminiStatusStub: sinon.SinonStub;
+	let updateGeminiStub: sinon.SinonStub;
 	let updateClaudeStub: sinon.SinonStub;
 	let updateOpenAIStub: sinon.SinonStub;
 	let setRefreshInfoStub: sinon.SinonStub;
 	let onDidChangeFn: (()=> void) | undefined;
 	let onDidChangeSessionsFn: (()=> void) | undefined;
+	let onDidChangeConfigurationFn: ((event: vscode.ConfigurationChangeEvent)=> unknown) | undefined;
 	let onDidChangeWindowStateFn: ((state: { focused: boolean })=> void) | undefined;
 
 	setup(() => {
@@ -49,6 +55,9 @@ suite("extension activation", () => {
 			error: null,
 		};
 
+		geminiStatus = { available: false, authenticated: false, budget: null, error: null };
+		geminiEnabled = false;
+
 		sandbox.stub(vscode.window, "createOutputChannel").callsFake(() => output as unknown as vscode.LogOutputChannel);
 		sandbox.stub(vscode.window, "createStatusBarItem").returns(new FakeStatusBarItem() as unknown as vscode.StatusBarItem);
 		sandbox.stub(vscode.commands, "registerCommand").callsFake((command, callback) => {
@@ -73,6 +82,14 @@ suite("extension activation", () => {
 			return { dispose: noop };
 		});
 
+		sandbox.stub(vscode.workspace, "onDidChangeConfiguration").get(() => (fn: typeof onDidChangeConfigurationFn) => {
+			onDidChangeConfigurationFn = fn;
+			return { dispose: noop };
+		});
+
+		sandbox.stub(AntigravityProvider.prototype, "isEnabled").callsFake(() => geminiEnabled);
+		getGeminiStatusStub = sandbox.stub(AntigravityProvider.prototype, "getStatus").callsFake(async () => geminiStatus);
+		updateGeminiStub = sandbox.stub(StatusBarManager.prototype, "updateGemini");
 		getClaudeStatusStub = sandbox.stub(ClaudeProvider.prototype, "getStatus").callsFake(async () => claudeStatus);
 		getOpenAIStatusStub = sandbox.stub(OpenAIProvider.prototype, "getStatus").callsFake(async () => openaiStatus);
 		updateClaudeStub = sandbox.stub(StatusBarManager.prototype, "updateClaude");
@@ -198,6 +215,45 @@ suite("extension activation", () => {
 
 		assert.strictEqual(getClaudeStatusStub.callCount, 1, "no retry when both extensions were found");
 		assert.strictEqual(getOpenAIStatusStub.callCount, 1, "no retry when both extensions were found");
+	});
+
+	test("retries at startup for a missing Antigravity extension only when Gemini is turned on", async () => {
+		await extensionModule.activate(fakeContext());
+		await fakeClock.tickAsync(10_000);
+		assert.strictEqual(getGeminiStatusStub.callCount, 1);
+		assert.ok(!output.lines.some((line) => line.includes("Gemini")), output.lines.join("\n"));
+
+		geminiEnabled = true;
+		await extensionModule.activate(fakeContext());
+		await fakeClock.tickAsync(10_000);
+		assert.strictEqual(getGeminiStatusStub.callCount, 3);
+	});
+
+	test("shows Gemini as soon as its setting is turned on", async () => {
+		await extensionModule.activate(fakeContext());
+
+		await onDidChangeConfigurationFn!({ affectsConfiguration: () => false });
+		assert.strictEqual(getGeminiStatusStub.callCount, 1);
+
+		geminiEnabled = true;
+		geminiStatus = claudeStatus;
+		await onDidChangeConfigurationFn!({ affectsConfiguration: (section) => section === "ai-limits.antigravity.enabled" });
+		assert.deepStrictEqual(updateGeminiStub.lastCall.args[0], geminiStatus);
+	});
+
+	test("offers the usage pages of the shown providers only", async () => {
+		geminiEnabled = true;
+		geminiStatus = claudeStatus;
+		openaiStatus = { available: false, authenticated: false, budget: null, error: null };
+		await extensionModule.activate(fakeContext());
+
+		const pick = sandbox.stub(vscode.window, "showQuickPick").callsFake(async (items) => (await items)[1]);
+		const execute = sandbox.stub(vscode.commands, "executeCommand").resolves();
+		await commandHandlers.get("ai-limits.openSettings")!();
+
+		const labels = (pick.firstCall.args[0] as unknown as vscode.QuickPickItem[]).map((item) => item.label);
+		assert.deepStrictEqual(labels, ["Claude", "Gemini"]);
+		assert.strictEqual(execute.firstCall.firstArg, "ai-limits.openGeminiSettings");
 	});
 
 	test("refreshes on auth-session changes, but not extension changes, once both companions are present", async () => {
