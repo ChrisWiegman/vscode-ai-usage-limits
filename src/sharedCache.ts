@@ -84,7 +84,7 @@ export function readCache(key: string): BudgetInfo | null {
 			return null;
 		}
 
-		return deserializeBudget(entry.budget);
+		return { ...deserializeBudget(entry.budget), fetchedAt };
 	} catch {
 		return null;
 	}

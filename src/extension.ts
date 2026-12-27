@@ -99,6 +99,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	// are irrelevant — only auth-session changes warrant a refresh.
 	let allCompanionsAvailable = false;
 
+	let nextPollAt = new Date(Date.now() + REFRESH_INTERVAL_MS);
+
 	// Returns true if any companion extension was not yet registered (retry needed).
 	async function refresh(): Promise<boolean> {
 		if (activeRefreshPromise !== undefined) {
@@ -108,7 +110,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 		activeRefreshPromise = (async (): Promise<boolean> => {
 			output.appendLine(`[${new Date().toLocaleTimeString()}] refresh: starting`);
 
-			statusBar.setRefreshInfo(new Date(), new Date(Date.now() + REFRESH_INTERVAL_MS));
+			statusBar.setRefreshInfo(new Date(), nextPollAt);
 
 			// Each provider is shown as soon as it answers, so a slow one does not
 			// hold back the other.
@@ -208,6 +210,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
 	// Periodic refresh
 	const timer = setInterval(() => {
+		nextPollAt = new Date(Date.now() + REFRESH_INTERVAL_MS);
 		void refresh();
 	}, REFRESH_INTERVAL_MS);
 

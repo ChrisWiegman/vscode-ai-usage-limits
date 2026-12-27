@@ -196,6 +196,28 @@ suite("StatusBarManager", () => {
 		assert.strictEqual((item.tooltip as vscode.MarkdownString).isTrusted, false);
 	});
 
+	function percentStatus(fetchedAt: Date, fiveHourReset: Date): ProviderStatus {
+		return {
+			available: true,
+			authenticated: true,
+			error: null,
+			budget: {
+				fiveHour: { used: 40, limit: 100, unit: "percent", resetsAt: fiveHourReset },
+				oneWeek: { used: 7, limit: 100, unit: "percent" },
+				fetchedAt,
+			},
+		};
+	}
+
+	const minutesFromNow = (minutes: number) => new Date(Date.now() + minutes * 60_000);
+
+	test("tooltip gives the time the data was fetched, not when it was read from the cache", () => {
+		manager.setRefreshInfo(new Date(2026, 0, 1, 15, 4), new Date(2026, 0, 1, 15, 9));
+		manager.updateClaude(percentStatus(new Date(2026, 0, 1, 15, 1), minutesFromNow(60)));
+		const tooltip = tooltipValue(item.tooltip);
+		assert.ok(tooltip.includes("Updated: 3:01 PM · Next refresh: 3:09 PM"), tooltip);
+	});
+
 	// -------------------------------------------------------------------------
 	// combined rendering
 	// -------------------------------------------------------------------------

@@ -199,7 +199,7 @@ export class ClaudeProvider {
 
 			writeCache(key, budget);
 
-			return budget;
+			return { ...budget, fetchedAt: new Date() };
 		} catch (err) {
 			if (err instanceof RateLimitError) {
 				const until = err.retryAfter ?? new Date(Date.now() + 5 * 60 * 1000);

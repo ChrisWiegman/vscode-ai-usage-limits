@@ -18,6 +18,8 @@ export interface UsagePeriod {
 export interface BudgetInfo {
 	fiveHour: UsagePeriod | null;
 	oneWeek: UsagePeriod | null;
+	/** When this data was fetched from its source (not when it was read from the cache). */
+	fetchedAt?: Date;
 }
 
 /**

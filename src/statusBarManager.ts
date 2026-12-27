@@ -164,7 +164,7 @@ export class StatusBarManager implements vscode.Disposable {
 
 		if (!hasUsableBudget(status)) {
 			md.appendMarkdown(`**${label}**: No usage has been recorded yet.\n\n`);
-			md.appendMarkdown(formatRefreshInfo(this.lastRefreshed, this.nextRefreshAt));
+			md.appendMarkdown(formatRefreshInfo(status.budget.fetchedAt ?? this.lastRefreshed, this.nextRefreshAt));
 
 			return md;
 		}
@@ -189,7 +189,7 @@ export class StatusBarManager implements vscode.Disposable {
 			md.appendMarkdown("**Last 7 days:** unavailable\n\n");
 		}
 
-		md.appendMarkdown(formatRefreshInfo(this.lastRefreshed, this.nextRefreshAt));
+		md.appendMarkdown(formatRefreshInfo(status.budget.fetchedAt ?? this.lastRefreshed, this.nextRefreshAt));
 
 		return md;
 	}
@@ -222,18 +222,16 @@ export class StatusBarManager implements vscode.Disposable {
 function formatRefreshInfo(last: Date | undefined, next: Date | undefined): string {
 	if (!last) return "";
 
-	const now = Date.now();
-	const agoMs = now - last.getTime();
-	const agoMin = Math.floor(agoMs / 60_000);
-	const agoText = agoMin < 1 ? "just now" : `${agoMin}m ago`;
+	const nextText = next ? ` · Next refresh: ${formatClock(next)}` : "";
 
-	if (!next) return `*Updated: ${agoText}*\n\n`;
+	return `*Updated: ${formatClock(last)}${nextText}*\n\n`;
+}
 
-	const inMs = next.getTime() - now;
-	const inMin = Math.max(0, Math.round(inMs / 60_000));
-	const nextText = inMin < 1 ? "soon" : `in ${inMin}m`;
+function formatClock(date: Date): string {
+	const hours = date.getHours();
+	const minutes = date.getMinutes().toString().padStart(2, "0");
 
-	return `*Updated: ${agoText} · Next refresh: ${nextText}*\n\n`;
+	return `${hours % 12 || 12}:${minutes} ${hours >= 12 ? "PM" : "AM"}`;
 }
 
 function hasUsableBudget(status: ProviderStatus): boolean {
@@ -273,11 +271,7 @@ function formatResetTime(resetsAt: Date | undefined): string {
 
 	const month = MONTHS[resetsAt.getMonth()];
 	const day = resetsAt.getDate();
-	const h = resetsAt.getHours();
-	const m = resetsAt.getMinutes().toString().padStart(2, "0");
-	const ampm = h >= 12 ? "PM" : "AM";
-	const hour12 = h % 12 || 12;
-	const absolute = `${month} ${day} at ${hour12}:${m} ${ampm}`;
+	const absolute = `${month} ${day} at ${formatClock(resetsAt)}`;
 
 	return `**Resets:** ${absolute} (${relative})\n\n`;
 }
