@@ -123,6 +123,7 @@ suite("extension activation", () => {
 		// call 1 = loading state; call 2 = after refresh with actual error
 		assert.strictEqual(updateOpenAIStub.callCount, 2);
 		assert.strictEqual(updateOpenAIStub.lastCall.args[0].error, "Error: boom");
+		assert.strictEqual(updateOpenAIStub.lastCall.args[0].authenticated, true, "an error is not a missing login");
 	});
 
 	test("records refresh timing during activation", async () => {
@@ -202,6 +203,21 @@ suite("extension activation", () => {
 		onDidChangeSessionsFn!();
 		await fakeClock.tickAsync(5_000);
 		assert.strictEqual(getClaudeStatusStub.callCount, 2);
+	});
+
+	test("shows a provider without waiting for a slow one, which times out as an error", async () => {
+		getClaudeStatusStub.callsFake(() => new Promise(noop));
+
+		const activation = extensionModule.activate(fakeContext());
+		await fakeClock.tickAsync(0);
+		assert.deepStrictEqual(updateOpenAIStub.lastCall.args[0], openaiStatus);
+		assert.strictEqual(updateClaudeStub.callCount, 1, "still loading");
+
+		await fakeClock.tickAsync(60_000);
+		await activation;
+		const status = updateClaudeStub.lastCall.args[0] as ProviderStatus;
+		assert.ok(status.error?.includes("timed out"), String(status.error));
+		assert.strictEqual(status.authenticated, true);
 	});
 
 	test("cancels the startup retry on dispose", async () => {

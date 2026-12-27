@@ -3,9 +3,14 @@ import { ClaudeProvider } from "./providers/claudeProvider";
 import { OpenAIProvider } from "./providers/openaiProvider";
 import { clearCache } from "./sharedCache";
 import { StatusBarManager } from "./statusBarManager";
+import { ProviderStatus } from "./types";
 
 /** How often (ms) to poll for updated budget information. */
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
+
+/** Upper bound for one provider's status. Has to leave room for renewing an
+ *  expired Claude token (up to 30s) before the usage request itself. */
+const PROVIDER_TIMEOUT_MS = 60_000;
 
 const SHOW_OUTPUT_COMMAND = "ai-limits.showOutput";
 const OPEN_CLAUDE_SETTINGS_COMMAND = "ai-limits.openClaudeSettings";
@@ -80,7 +85,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	output.appendLine(`[${new Date().toLocaleTimeString()}] AI Limits activated`);
 
 	// Show items immediately in loading state so the status bar is populated before
-	// the first async refresh completes (which can take up to FETCH_TIMEOUT_MS).
+	// the first async refresh completes (which can take up to PROVIDER_TIMEOUT_MS).
 	const loadingStatus = { available: true, authenticated: true, budget: null, error: null };
 
 	statusBar.updateClaude(loadingStatus);
@@ -103,31 +108,22 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 		activeRefreshPromise = (async (): Promise<boolean> => {
 			output.appendLine(`[${new Date().toLocaleTimeString()}] refresh: starting`);
 
-			const timeout = (ms: number, label: string): Promise<never> =>
-				new Promise<never>((_, reject) =>
-					setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms),
-				);
+			statusBar.setRefreshInfo(new Date(), new Date(Date.now() + REFRESH_INTERVAL_MS));
 
-			const [claudeResult, openaiResult] = await Promise.allSettled([
-				Promise.race([claude.getStatus(), timeout(14_000, "claude.getStatus()")]),
-				Promise.race([openai.getStatus(), timeout(14_000, "openai.getStatus()")]),
+			// Each provider is shown as soon as it answers, so a slow one does not
+			// hold back the other.
+			const [claudeStatus, openaiStatus] = await Promise.all([
+				statusOf(claude, "Claude").then((status) => {
+					statusBar.updateClaude(status);
+
+					return status;
+				}),
+				statusOf(openai, "Codex").then((status) => {
+					statusBar.updateOpenAI(status);
+
+					return status;
+				}),
 			]);
-
-			output.appendLine(`[${new Date().toLocaleTimeString()}] refresh: allSettled resolved`);
-
-			const claudeStatus = claudeResult.status === "fulfilled"
-				? claudeResult.value
-				: { available: true, authenticated: false, budget: null, error: String(claudeResult.reason) };
-
-			const openaiStatus = openaiResult.status === "fulfilled"
-				? openaiResult.value
-				: { available: true, authenticated: false, budget: null, error: String(openaiResult.reason) };
-
-			const now = new Date();
-
-			statusBar.setRefreshInfo(now, new Date(now.getTime() + REFRESH_INTERVAL_MS));
-			statusBar.updateClaude(claudeStatus);
-			statusBar.updateOpenAI(openaiStatus);
 
 			const timestamp = new Date().toLocaleTimeString();
 
@@ -227,6 +223,28 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 		}, 10_000);
 
 		context.subscriptions.push({ dispose: () => clearTimeout(startupRetry) });
+	}
+}
+
+/** Resolves to the provider's status; a rejection or timeout becomes an error status. */
+async function statusOf(provider: { getStatus(): Promise<ProviderStatus> }, label: string): Promise<ProviderStatus> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+
+	const timeout = new Promise<never>((_, reject) => {
+		timer = setTimeout(
+			() => reject(new Error(`${label} usage timed out after ${PROVIDER_TIMEOUT_MS / 1_000}s`)),
+			PROVIDER_TIMEOUT_MS,
+		);
+	});
+
+	try {
+		return await Promise.race([provider.getStatus(), timeout]);
+	} catch (err) {
+		// `authenticated` only means "not known to be signed out" here: with false,
+		// the status bar would ask the user to log in instead of showing the error.
+		return { available: true, authenticated: true, budget: null, error: String(err) };
+	} finally {
+		clearTimeout(timer);
 	}
 }
 

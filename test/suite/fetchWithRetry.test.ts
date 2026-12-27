@@ -1,7 +1,7 @@
 import * as assert from "assert";
 import * as sinon from "sinon";
 import { stubForSource } from "./stubs";
-import { fetchWithRetry } from "../../src/fetchWithRetry";
+import { RateLimitError, fetchWithRetry } from "../../src/fetchWithRetry";
 
 const URL_UNDER_TEST = "https://api.example.com/usage";
 
@@ -22,6 +22,18 @@ suite("fetchWithRetry", () => {
 
 		assert.strictEqual((await fetchWithRetry(URL_UNDER_TEST)).status, 200);
 		assert.strictEqual(fetchStub.callCount, 2);
+	});
+
+	test("gives up at once when asked to wait longer than a refresh should take", async () => {
+		fetchStub.resolves(new Response(null, { status: 429, headers: { "Retry-After": "20" } }));
+
+		await assert.rejects(fetchWithRetry(URL_UNDER_TEST), (err: unknown) => {
+			assert.ok(err instanceof RateLimitError);
+			assert.ok(Math.abs(err.retryAfter!.getTime() - Date.now() - 20_000) < 2_000);
+			assert.ok(!err.message.includes("Anthropic"), "also used for OpenAI");
+			return true;
+		});
+		assert.strictEqual(fetchStub.callCount, 1);
 	});
 
 	test("describes timeouts and connection failures", async () => {

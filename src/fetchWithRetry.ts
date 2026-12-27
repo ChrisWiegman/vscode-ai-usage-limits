@@ -5,13 +5,14 @@
  *
  * Throws `RateLimitError` when retries are exhausted or the requested delay
  * exceeds the maximum — callers receive a typed, actionable error rather than
- * a raw 429 response.
+ * a raw 429 response.  The maximum is short: a longer wait belongs in the
+ * shared backoff marker, not in a refresh the status bar is waiting for.
  */
 
 const MAX_RETRIES = 3;
 const BASE_DELAY_MS = 1_000;
 const FETCH_TIMEOUT_MS = 10_000;
-const MAX_RETRY_DELAY_MS = 30_000;
+const MAX_RETRY_DELAY_MS = 5_000;
 
 /** Thrown when the API returns 429 and all retry attempts are exhausted. */
 export class RateLimitError extends Error {
