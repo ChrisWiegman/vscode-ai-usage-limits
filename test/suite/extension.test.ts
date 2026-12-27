@@ -144,10 +144,10 @@ suite("extension activation", () => {
 		await extensionModule.activate(fakeContext());
 
 		assert.ok(output.lines.some((line) => line.includes("Claude error: rate limited")), output.lines.join("\n"));
-		assert.ok(output.lines.some((line) => line.includes("Codex error: Error: boom")), output.lines.join("\n"));
+		assert.ok(output.lines.some((line) => line.includes("Codex error: boom")), output.lines.join("\n"));
 		// call 1 = loading state; call 2 = after refresh with actual error
 		assert.strictEqual(updateOpenAIStub.callCount, 2);
-		assert.strictEqual(updateOpenAIStub.lastCall.args[0].error, "Error: boom");
+		assert.strictEqual(updateOpenAIStub.lastCall.args[0].error, "boom");
 		assert.strictEqual(updateOpenAIStub.lastCall.args[0].authenticated, true, "an error is not a missing login");
 	});
 
@@ -280,7 +280,7 @@ suite("extension activation", () => {
 		await fakeClock.tickAsync(60_000);
 		await activation;
 		const status = updateClaudeStub.lastCall.args[0] as ProviderStatus;
-		assert.ok(status.error?.includes("timed out"), String(status.error));
+		assert.strictEqual(status.error, "Claude usage timed out after 60s");
 		assert.strictEqual(status.authenticated, true);
 	});
 

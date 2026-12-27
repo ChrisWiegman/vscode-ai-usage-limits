@@ -337,9 +337,11 @@ async function statusOf(provider: { getStatus(): Promise<ProviderStatus> }, labe
 	try {
 		return await Promise.race([provider.getStatus(), timeout]);
 	} catch (err) {
+		const error = err instanceof Error ? err.message : String(err);
+
 		// `authenticated` only means "not known to be signed out" here: with false,
 		// the status bar would ask the user to log in instead of showing the error.
-		return { available: true, authenticated: true, budget: null, error: String(err) };
+		return { available: true, authenticated: true, budget: null, error };
 	} finally {
 		clearTimeout(timer);
 	}

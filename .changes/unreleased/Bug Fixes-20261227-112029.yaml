@@ -1,0 +1,3 @@
+kind: Bug Fixes
+body: Format provider timeout and rejection errors consistently without a leading `Error:` prefix
+time: 2026-12-27T11:20:29.900691-06:00
