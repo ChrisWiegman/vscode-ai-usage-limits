@@ -126,15 +126,13 @@ export class ClaudeProvider {
 			return { available: true, authenticated: false, budget: null, error: null };
 		}
 
-		let renewed = false;
+		// Set once the stored token had to be renewed.
+		let previousToken: string | undefined;
 
 		// An expired token is rejected by the usage endpoint (often as HTTP 429,
 		// which reads as an endless rate limit): renew it first, and never send it.
 		if (isExpired(credential)) {
-			const previousToken = credential.token;
-
-			renewed = true;
-
+			previousToken = credential.token;
 			credential = await this.renewCredential(credential, extension.extensionPath);
 
 			if (credential === undefined) {
@@ -156,7 +154,7 @@ export class ClaudeProvider {
 
 			return { available: true, authenticated: true, budget, error: null };
 		} catch (err) {
-			if (err instanceof RejectedTokenError && !renewed) {
+			if (err instanceof RejectedTokenError && previousToken === undefined) {
 				const rejectedToken = credential.token;
 
 				const refreshed = await this.renewCredential(credential, extension.extensionPath);
@@ -185,7 +183,11 @@ export class ClaudeProvider {
 
 			const message = err instanceof Error ? err.message : String(err);
 
-			return { available: true, authenticated: true, budget: readLastKnown(tokenKey(credential.token)), error: message };
+			// Usage is cached per token, so a new one has none of its own yet.
+			const budget = readLastKnown(tokenKey(credential.token))
+				?? (previousToken === undefined ? null : readLastKnown(tokenKey(previousToken)));
+
+			return { available: true, authenticated: true, budget, error: message };
 		}
 	}
 

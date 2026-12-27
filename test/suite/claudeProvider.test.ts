@@ -369,6 +369,17 @@ suite("ClaudeProvider", () => {
 		assert.strictEqual(failed.error, EXPIRED_TOKEN_MESSAGE);
 		assert.strictEqual(failed.budget?.fiveHour?.used, 33);
 
+		const expired = creds;
+		refreshStub.callsFake(async () => {
+			creds = { claudeAiOauth: { accessToken: "sk-ant-oat01-new", expiresAt: Date.now() + 3_600_000 } };
+			return true;
+		});
+		fetchStub.rejects(new Error("offline"));
+		const renewedOffline = await provider.getStatus();
+		assert.strictEqual(renewedOffline.error, "offline");
+		assert.strictEqual(renewedOffline.budget?.fiveHour?.used, 33, "usage cached for the previous token");
+		creds = expired;
+
 		refreshStub.callsFake(async () => {
 			creds = undefined;
 			return true;
