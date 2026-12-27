@@ -17,10 +17,11 @@ import * as os from "os";
 import * as path from "path";
 import { BudgetInfo, UsagePeriod } from "./types";
 
-/** How long a cached result is considered fresh. Matches the 5-minute poll
- *  interval so the cache never expires between polls, closing the window
- *  where a debounce-triggered refresh could slip in before the periodic one. */
-export const CACHE_TTL_MS = 5 * 60 * 1000;
+/** How long a cached result is considered fresh. Must stay shorter than the
+ *  5-minute poll interval: an entry is written a moment after its poll started,
+ *  so with an equal TTL it would still be fresh at the next poll and the data
+ *  would only be renewed on every second one. */
+export const CACHE_TTL_MS = 4.5 * 60 * 1000;
 
 export const CACHE_PATH = path.join(os.homedir(), ".claude", ".ai-limits-cache.json");
 

@@ -180,6 +180,10 @@ suite("sharedCache", () => {
 		assert.strictEqual(writeFileSyncStub.calledOnce, true);
 	});
 
+	test("an entry written during one poll is stale at the next, 5 minutes after that poll began", () => {
+		assert.ok(CACHE_TTL_MS < 5 * 60 * 1000 - 10_000);
+	});
+
 	// -------------------------------------------------------------------------
 	// clearCache
 	// -------------------------------------------------------------------------
