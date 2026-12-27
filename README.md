@@ -11,6 +11,7 @@ A VS Code extension that shows your **Claude** and **Codex** usage in the status
 - Shows **last 5 hours** and **last 7 days** in the status bar
 - Displays **USD spend** for API-key based accounts and **percentage utilization** for OAuth/session-based accounts
 - Shows clear states for **Please log in**, **loading**, **No usage yet**, and **error**
+- Keeps showing the last known usage, marked with `⚠`, for up to an hour when a refresh fails
 - Tooltip shows detailed breakdown, reset times when available, and refresh timing
 - Auto-refreshes every 5 minutes and whenever authentication sessions change
 
@@ -41,6 +42,7 @@ Examples of the compact states:
 | Loading | `✳ ...` |
 | No usage in either window yet | `✳ No usage yet` |
 | Error | `✳ error` |
+| Refresh failed, last known usage shown | `✳ 5h: 80% 7d: 14% ⚠` |
 | Usage available | `✳ 5h: 80% 7d: 14%   ◎ 5h: 3% 7d: 13%` |
 
 Hover over an item for a detailed tooltip with exact figures, reset times when known, and refresh timing.
@@ -60,7 +62,7 @@ Clicking a status bar item opens the corresponding usage/settings page in your b
    - **Codex ChatGPT OAuth auth**: searches `~/.codex/sessions/` recursively for the most recently modified `.jsonl` file and uses the embedded `rate_limits` snapshot (`300` minute and `10080` minute windows)
 4. The status bar renders one of five compact states per provider (checked in this order):
    - `Please log in` when the companion extension is installed but no usable credentials are found
-   - `error` when credentials were found but the data fetch failed
+   - `error` when credentials were found but the data fetch failed and there is no recent usage to show instead
    - `...` while data is being loaded
    - `No usage yet` when both usage windows are currently empty or unavailable
    - Usage values when at least one window is available

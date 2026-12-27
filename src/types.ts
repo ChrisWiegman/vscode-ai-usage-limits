@@ -30,7 +30,7 @@ export interface ProviderStatus {
 	available: boolean;
 	/** Whether a valid auth session was found. */
 	authenticated: boolean;
-	/** Fetched budget data, or null while loading / on error. */
+	/** Fetched budget data, or null while loading / on error. When `error` is also set, this is the last known data. */
 	budget: BudgetInfo | null;
 	/** Human-readable error message, or null when healthy. */
 	error: string | null;

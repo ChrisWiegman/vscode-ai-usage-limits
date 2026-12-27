@@ -1,0 +1,3 @@
+kind: Features
+body: "Keep showing the last known usage, marked with a warning sign, for up to an hour when a refresh fails"
+time: 2026-12-27T10:09:30.000000-06:00

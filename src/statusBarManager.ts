@@ -1,9 +1,12 @@
 import * as vscode from "vscode";
-import { ProviderStatus, UsagePeriod } from "./types";
+import { BudgetInfo, ProviderStatus, UsagePeriod } from "./types";
 
 const DOLLAR = "$";
 const CLAUDE_ICON = "✳";
 const CODEX_ICON = "◎";
+
+/** How long the last known usage stays on display while fetching it fails. */
+const LAST_KNOWN_MAX_AGE_MS = 60 * 60 * 1000;
 
 export class StatusBarManager implements vscode.Disposable {
 	private readonly item: vscode.StatusBarItem;
@@ -35,13 +38,13 @@ export class StatusBarManager implements vscode.Disposable {
 	}
 
 	updateClaude(status: ProviderStatus): void {
-		this.claudeStatus = status;
+		this.claudeStatus = withLastKnownBudget(status, this.claudeStatus);
 
 		this.render();
 	}
 
 	updateOpenAI(status: ProviderStatus): void {
-		this.openaiStatus = status;
+		this.openaiStatus = withLastKnownBudget(status, this.openaiStatus);
 
 		this.render();
 	}
@@ -117,7 +120,7 @@ export class StatusBarManager implements vscode.Disposable {
 			return `${icon} Please log in`;
 		}
 
-		if (status.error) {
+		if (status.error && !status.budget) {
 			return `${icon} error`;
 		}
 
@@ -139,6 +142,10 @@ export class StatusBarManager implements vscode.Disposable {
 			parts.push(`7d: ${this.formatCompact(status.budget.oneWeek)}`);
 		}
 
+		if (status.error) {
+			parts.push("⚠");
+		}
+
 		return parts.join(" ");
 	}
 
@@ -154,7 +161,10 @@ export class StatusBarManager implements vscode.Disposable {
 
 		if (status.error) {
 			md.appendMarkdown(`**${label} error:** ${escapeMarkdown(status.error)}`);
-			return md;
+
+			if (!status.budget) return md;
+
+			md.appendMarkdown("\n\nShowing the last known usage.\n\n");
 		}
 
 		if (!status.budget) {
@@ -219,6 +229,32 @@ export class StatusBarManager implements vscode.Disposable {
 	}
 }
 
+/**
+ * On an error, carries over the usage shown before, so that a passing failure
+ * such as a rate limit does not hide it. Leaves out windows that have reset.
+ */
+function withLastKnownBudget(status: ProviderStatus, previous: ProviderStatus | null): ProviderStatus {
+	const last = previous?.budget;
+
+	if (!status.error || status.budget || !last?.fetchedAt) return status;
+
+	const now = Date.now();
+
+	if (now - last.fetchedAt.getTime() > LAST_KNOWN_MAX_AGE_MS) return status;
+
+	const current = (period: UsagePeriod | null): UsagePeriod | null =>
+		period?.resetsAt && period.resetsAt.getTime() <= now ? null : period;
+	const budget: BudgetInfo = {
+		fiveHour: current(last.fiveHour),
+		oneWeek: current(last.oneWeek),
+		fetchedAt: last.fetchedAt,
+	};
+	const carried = { ...status, budget };
+
+	return hasUsableBudget(carried) ? carried : status;
+}
+
+/** Clock times rather than "5m ago": the tooltip is not rebuilt when it is opened. */
 function formatRefreshInfo(last: Date | undefined, next: Date | undefined): string {
 	if (!last) return "";
 

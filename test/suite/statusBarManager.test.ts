@@ -196,6 +196,10 @@ suite("StatusBarManager", () => {
 		assert.strictEqual((item.tooltip as vscode.MarkdownString).isTrusted, false);
 	});
 
+	// -------------------------------------------------------------------------
+	// errors after a successful refresh
+	// -------------------------------------------------------------------------
+
 	function percentStatus(fetchedAt: Date, fiveHourReset: Date): ProviderStatus {
 		return {
 			available: true,
@@ -209,7 +213,29 @@ suite("StatusBarManager", () => {
 		};
 	}
 
+	const failure: ProviderStatus = { available: true, authenticated: true, budget: null, error: "rate limited" };
 	const minutesFromNow = (minutes: number) => new Date(Date.now() + minutes * 60_000);
+
+	test("keeps showing the last known usage, marked, when a refresh fails", () => {
+		manager.updateClaude(percentStatus(minutesFromNow(-10), minutesFromNow(60)));
+		manager.updateClaude(failure);
+		manager.updateClaude(failure);
+
+		assert.strictEqual(item.text, "✳ 5h: 40% 7d: 7% ⚠");
+		assert.strictEqual(item.command, "ai-limits.showOutput");
+		const tooltip = tooltipValue(item.tooltip);
+		assert.ok(tooltip.includes("rate limited") && tooltip.includes("last known usage"), tooltip);
+	});
+
+	test("does not keep a window that has reset, or usage older than an hour", () => {
+		manager.updateClaude(percentStatus(minutesFromNow(-10), minutesFromNow(-1)));
+		manager.updateClaude(failure);
+		assert.strictEqual(item.text, "✳ 7d: 7% ⚠");
+
+		manager.updateClaude(percentStatus(minutesFromNow(-61), minutesFromNow(60)));
+		manager.updateClaude(failure);
+		assert.strictEqual(item.text, "✳ error");
+	});
 
 	test("tooltip gives the time the data was fetched, not when it was read from the cache", () => {
 		manager.setRefreshInfo(new Date(2026, 0, 1, 15, 4), new Date(2026, 0, 1, 15, 9));
