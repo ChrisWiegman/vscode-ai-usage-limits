@@ -1,12 +1,10 @@
 import * as vscode from "vscode";
-import { BudgetInfo, MonthlySpend, ProviderStatus, UsagePeriod } from "./types";
+import { hasWindows, isUsable, lastKnownBudget } from "./lastKnown";
+import { MonthlySpend, ProviderStatus, UsagePeriod } from "./types";
 
 const DOLLAR = "$";
 const CLAUDE_ICON = "✳";
 const CODEX_ICON = "◎";
-
-/** How long the last known usage stays on display while fetching it fails. */
-const LAST_KNOWN_MAX_AGE_MS = 60 * 60 * 1000;
 
 export class StatusBarManager implements vscode.Disposable {
 	private readonly item: vscode.StatusBarItem;
@@ -129,7 +127,7 @@ export class StatusBarManager implements vscode.Disposable {
 			return `${icon} ...`;
 		}
 
-		if (!hasUsableBudget(status)) {
+		if (!isUsable(status.budget)) {
 			return `${icon} No usage yet`;
 		}
 
@@ -180,7 +178,7 @@ export class StatusBarManager implements vscode.Disposable {
 			return md;
 		}
 
-		if (!hasUsableBudget(status)) {
+		if (!isUsable(status.budget)) {
 			md.appendMarkdown(`**${label}**: No usage has been recorded yet.\n\n`);
 			md.appendMarkdown(formatRefreshInfo(status.budget.fetchedAt ?? this.lastRefreshed, this.nextRefreshAt));
 
@@ -248,28 +246,12 @@ export class StatusBarManager implements vscode.Disposable {
 
 /**
  * On an error, carries over the usage shown before, so that a passing failure
- * such as a rate limit does not hide it. Leaves out windows that have reset.
+ * such as a rate limit does not hide it.
  */
 function withLastKnownBudget(status: ProviderStatus, previous: ProviderStatus | null): ProviderStatus {
-	const last = previous?.budget;
+	if (!status.error || status.budget) return status;
 
-	if (!status.error || status.budget || !last?.fetchedAt) return status;
-
-	const now = Date.now();
-
-	if (now - last.fetchedAt.getTime() > LAST_KNOWN_MAX_AGE_MS) return status;
-
-	const current = (period: UsagePeriod | null): UsagePeriod | null =>
-		period?.resetsAt && period.resetsAt.getTime() <= now ? null : period;
-	const budget: BudgetInfo = {
-		fiveHour: current(last.fiveHour),
-		oneWeek: current(last.oneWeek),
-		...(last.monthlySpend && { monthlySpend: last.monthlySpend }),
-		fetchedAt: last.fetchedAt,
-	};
-	const carried = { ...status, budget };
-
-	return hasUsableBudget(carried) ? carried : status;
+	return { ...status, budget: lastKnownBudget(previous?.budget) };
 }
 
 /** Clock times rather than "5m ago": the tooltip is not rebuilt when it is opened. */
@@ -291,14 +273,6 @@ function formatClock(date: Date): string {
 	const minutes = date.getMinutes().toString().padStart(2, "0");
 
 	return `${hours % 12 || 12}:${minutes} ${hours >= 12 ? "PM" : "AM"}`;
-}
-
-function hasUsableBudget(status: ProviderStatus): boolean {
-	return Boolean(status.budget && (hasWindows(status.budget) || status.budget.monthlySpend));
-}
-
-function hasWindows(budget: BudgetInfo): boolean {
-	return budget.fiveHour !== null || budget.oneWeek !== null;
 }
 
 function formatSpendCompact(spend: MonthlySpend): string {

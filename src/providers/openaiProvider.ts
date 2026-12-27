@@ -24,7 +24,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { CodexAppServerWindow, findCodexCli, readCodexRateLimits } from "../codexRateLimits";
 import { RateLimitError, fetchWithRetry } from "../fetchWithRetry";
-import { getRateLimitBackoff, readCache, tokenKey, writeCache, writeRateLimitBackoff } from "../sharedCache";
+import { getRateLimitBackoff, readCache, readLastKnown, tokenKey, writeCache, writeRateLimitBackoff } from "../sharedCache";
 import { BudgetInfo, ProviderStatus, UsagePeriod } from "../types";
 
 const EXTENSION_ID = "openai.chatgpt";
@@ -100,7 +100,7 @@ export class OpenAIProvider {
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
 
-			return { available: true, authenticated: true, budget: null, error: message };
+			return { available: true, authenticated: true, budget: readLastKnown(tokenKey(token)), error: message };
 		}
 	}
 

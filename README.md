@@ -145,6 +145,7 @@ src/
   extension.ts          Entry point; wires providers, status bar, and refresh timer
   types.ts              Shared TypeScript interfaces
   statusBarManager.ts   Creates and updates the status bar item
+  lastKnown.ts          Decides what to keep showing when a refresh fails
   fetchWithRetry.ts     Fetch wrapper with retry/back-off logic
   claudePaths.ts        Locates Claude Code's configuration directory
   codexRateLimits.ts    Reads the current limits through the `codex` CLI

@@ -421,6 +421,28 @@ suite("ClaudeProvider", () => {
 		assert.strictEqual(fetchStub.callCount, 0, "should not call the network");
 	});
 
+	test("returns the cached usage along with the error while rate-limited, as after a window reload", async () => {
+		const token = "sk-ant-oat01-test";
+		getExtensionStub.withArgs(EXTENSION_ID).returns(fakeExtension());
+		readFileSyncStub.returns(JSON.stringify({ claudeAiOauth: { accessToken: token } }));
+		const entry = (minutesAgo: number) => JSON.stringify({
+			[tokenKey(token)]: {
+				fetchedAt: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+				budget: { fiveHour: { used: 42, limit: 100, unit: "percent" }, oneWeek: null },
+				backoffUntil: new Date(Date.now() + 60_000).toISOString(),
+			},
+		});
+
+		readFileSyncStub.withArgs(CACHE_PATH, "utf8").returns(entry(20));
+		const status = await provider.getStatus();
+		assert.ok(status.error!.includes("rate limit"));
+		assert.strictEqual(status.budget!.fiveHour!.used, 42);
+
+		readFileSyncStub.withArgs(CACHE_PATH, "utf8").returns(entry(61));
+		assert.strictEqual((await provider.getStatus()).budget, null, "too old");
+		assert.strictEqual(fetchStub.callCount, 0);
+	});
+
 	test("fetches fresh data and writes cache when cache is stale", async () => {
 		const token = "sk-ant-oat01-test";
 		const key = tokenKey(token);

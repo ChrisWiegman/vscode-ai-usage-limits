@@ -15,6 +15,7 @@ import * as crypto from "crypto";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import { lastKnownBudget } from "./lastKnown";
 import { BudgetInfo, MonthlySpend, UsagePeriod } from "./types";
 
 /** How long a cached result is considered fresh. Must stay shorter than the
@@ -99,6 +100,20 @@ export function readCache(key: string): BudgetInfo | null {
 		}
 
 		return { fetchedAt, ...budget };
+	} catch {
+		return null;
+	}
+}
+
+/** Returns what can still be shown of this token's cached usage when fetching it
+ *  fails, or null.  Unlike {@link readCache}, it does not have to be fresh. */
+export function readLastKnown(key: string): BudgetInfo | null {
+	try {
+		const entry = readCacheFile()[key];
+
+		if (!entry?.fetchedAt || !entry.budget) return null;
+
+		return lastKnownBudget({ fetchedAt: new Date(entry.fetchedAt), ...deserializeBudget(entry.budget) });
 	} catch {
 		return null;
 	}

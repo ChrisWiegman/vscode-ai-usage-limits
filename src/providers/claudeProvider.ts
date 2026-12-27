@@ -28,7 +28,7 @@ import { claudeConfigDir } from "../claudePaths";
 import { ClaudeUsage, estimateClaudeCost } from "../claudePricing";
 import { findClaudeCli, refreshClaudeToken } from "../claudeTokenRefresher";
 import { RateLimitError, fetchWithRetry } from "../fetchWithRetry";
-import { getRateLimitBackoff, readCache, tokenKey, writeCache, writeRateLimitBackoff } from "../sharedCache";
+import { getRateLimitBackoff, readCache, readLastKnown, tokenKey, writeCache, writeRateLimitBackoff } from "../sharedCache";
 import { BudgetInfo, MonthlySpend, ProviderStatus, UsagePeriod } from "../types";
 
 const EXTENSION_ID = "anthropic.claude-code";
@@ -134,7 +134,7 @@ export class ClaudeProvider {
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
 
-			return { available: true, authenticated: true, budget: null, error: message };
+			return { available: true, authenticated: true, budget: readLastKnown(tokenKey(credential.token)), error: message };
 		}
 	}
 
