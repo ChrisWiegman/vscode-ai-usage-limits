@@ -400,6 +400,14 @@ suite("parseCodexRateLimitsFromRollout", () => {
 		assert.strictEqual(parse(60, inSeconds(-10)), null, "recent, but its window has reset");
 	});
 
+	test("prefers the general limit over a newer model-specific one", () => {
+		const general = rollout({ limit_id: "codex", primary: { used_percent: 30, window_minutes: 300 } });
+		const specific = rollout({ limit_id: "codex_other", primary: { used_percent: 1, window_minutes: 300 } });
+
+		assert.strictEqual(parseCodexRateLimitsFromRollout(`${general}\n${specific}`)!.fiveHour!.used, 30);
+		assert.strictEqual(parseCodexRateLimitsFromRollout(specific)!.fiveHour!.used, 1);
+	});
+
 	test("prefers the rollout resets_at timestamp when present", () => {
 		const snapshotTime = new Date(Date.now() - 60 * 60 * 1000);
 		const explicitReset = Math.floor((Date.now() + 42 * 60 * 1000) / 1000);

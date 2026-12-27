@@ -53,6 +53,8 @@ interface CodexSessionEvent {
 }
 
 interface CodexRateLimitSnapshot {
+	/** Which limit this is; "codex" (or absent, in older versions) is the general one. */
+	limit_id?: string | null;
 	primary?: CodexRateLimitWindow | null;
 	secondary?: CodexRateLimitWindow | null;
 }
@@ -390,6 +392,9 @@ function findRolloutFiles(root: string): Array<{ file: string; mtimeMs: number }
 export function parseCodexRateLimitsFromRollout(raw: string, fallbackTimestamp?: Date): BudgetInfo | null {
 	const lines = raw.split("\n").filter(Boolean);
 
+	// Newest snapshot of a model-specific limit, used only without a general one.
+	let otherLimit: BudgetInfo | null = null;
+
 	for (let index = lines.length - 1; index >= 0; index--) {
 		try {
 			const event = JSON.parse(lines[index]) as CodexSessionEvent;
@@ -412,16 +417,20 @@ export function parseCodexRateLimitsFromRollout(raw: string, fallbackTimestamp?:
 			const oneWeekWindow = pickRateLimitWindow(windows, 10080);
 			const snapshotTimestamp = parseEventTimestamp(event.timestamp) ?? fallbackTimestamp;
 
-			return {
+			const budget: BudgetInfo = {
 				fiveHour: toPercentPeriod(fiveHourWindow, snapshotTimestamp),
 				oneWeek: toPercentPeriod(oneWeekWindow, snapshotTimestamp),
 			};
+
+			if (!snapshot.limit_id || snapshot.limit_id === "codex") return budget;
+
+			otherLimit ??= budget;
 		} catch {
 			// Ignore malformed lines and keep searching backward.
 		}
 	}
 
-	return null;
+	return otherLimit;
 }
 
 /**
