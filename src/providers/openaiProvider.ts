@@ -110,7 +110,7 @@ export class OpenAIProvider {
    * Returns undefined if the file is absent or contains no usable key.
    */
 	resolveToken(): string | undefined {
-		const codexHome = process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex");
+		const codexHome = codexHomeDir();
 		const authFile = path.join(codexHome, "auth.json");
 
 		try {
@@ -218,7 +218,7 @@ export class OpenAIProvider {
 	}
 
 	private readBudgetFromCodexSessions(): BudgetInfo | null {
-		const codexHome = process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex");
+		const codexHome = codexHomeDir();
 		const sessionsRoot = path.join(codexHome, "sessions");
 
 		// A session has no snapshot until its first response, so the newest file
@@ -273,6 +273,11 @@ export class OpenAIProvider {
 
 function notAvailable(): ProviderStatus {
 	return { available: false, authenticated: false, budget: null, error: null };
+}
+
+/** Codex's own directory: `$CODEX_HOME`, or `~/.codex`. Like Codex, takes an empty value as unset. */
+function codexHomeDir(): string {
+	return process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
 }
 
 function zeroPercentBudget(): BudgetInfo {

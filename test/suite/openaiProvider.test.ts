@@ -1,5 +1,7 @@
 import * as assert from "assert";
 import * as vscode from "vscode";
+import * as os from "os";
+import * as path from "path";
 import * as sinon from "sinon";
 import { stubForSource } from "./stubs";
 import fs = require("fs");
@@ -94,6 +96,13 @@ suite("OpenAIProvider", () => {
 		readFileSyncStub.returns("not-json");
 		const token = provider.resolveToken();
 		assert.strictEqual(token, undefined);
+	});
+
+	test("takes an empty CODEX_HOME as unset", () => {
+		sinon.stub(process, "env").value({ ...process.env, CODEX_HOME: "" });
+		readFileSyncStub.returns("{}");
+		provider.resolveToken();
+		assert.strictEqual(readFileSyncStub.firstCall.args[0], path.join(os.homedir(), ".codex", "auth.json"));
 	});
 
 	test("resolveToken returns undefined for empty auth object", () => {
