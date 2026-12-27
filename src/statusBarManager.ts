@@ -302,7 +302,7 @@ function formatAmount(amount: number, currency: string): string {
 }
 
 function escapeMarkdown(text: string): string {
-	return text.replace(/[\\`*_{}[\]()#+\-.!]/g, "\\$&");
+	return text.replace(/[\\`*_{}[\]()#+\-.!<>|]/g, "\\$&");
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -312,13 +312,13 @@ function formatResetTime(resetsAt: Date | undefined): string {
 
 	const now = Date.now();
 	const diff = resetsAt.getTime() - now;
+	const totalMinutes = Math.round(diff / 60_000);
 
 	let relative: string;
 
-	if (diff <= 0) {
+	if (totalMinutes <= 0) {
 		relative = "soon";
 	} else {
-		const totalMinutes = Math.round(diff / 60_000);
 		const days = Math.floor(totalMinutes / 1440);
 		const hours = Math.floor((totalMinutes % 1440) / 60);
 		const minutes = totalMinutes % 60;

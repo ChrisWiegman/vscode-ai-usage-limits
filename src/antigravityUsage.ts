@@ -75,7 +75,7 @@ export async function readAntigravityUsage(cliPath: string): Promise<BudgetInfo>
 
 		const child = execFile(cliPath, args, options, (err, stdout, stderr) => {
 			if (err) {
-				if (/sign in/i.test(stderr)) {
+				if (/sign in/i.test(`${stderr}\n${stdout}`)) {
 					reject(new NotSignedInError("Not signed in to Antigravity"));
 				} else {
 					const reason = err.killed ? "it did not answer in time" : stderr.trim() || err.message;
@@ -156,7 +156,7 @@ function remainingFromText(
 	group: string | undefined,
 	text: string | undefined,
 ): number | undefined {
-	const row = (text ?? "").split("\n")
+	const row = (text ?? "").split(/\r?\n/)
 		.map((line) => line.split("\t"))
 		.find((cells) => cells[0] === group && cells[1] === bucket);
 	const percent = /^(\d+(?:\.\d+)?)%$/.exec(row?.[2]?.trim() ?? "");

@@ -169,6 +169,33 @@ suite("StatusBarManager", () => {
 		assert.ok(tooltip.includes("in 2h"), `expected relative time in tooltip: ${tooltip}`);
 	});
 
+	test("tooltip shows 'soon' instead of 'in 0m' when reset is less than 30 seconds away", () => {
+		const resetsAt = new Date(Date.now() + 10_000);
+		manager.updateClaude({
+			available: true,
+			authenticated: true,
+			error: null,
+			budget: {
+				fiveHour: { used: 90, limit: 100, unit: "percent", resetsAt },
+				oneWeek: null,
+			},
+		});
+		const tooltip = tooltipValue(item.tooltip);
+		assert.ok(tooltip.includes("(soon)"), tooltip);
+		assert.ok(!tooltip.includes("in 0m"), tooltip);
+	});
+
+	test("tooltip escapes HTML angle brackets and pipes in error messages", () => {
+		manager.updateClaude({
+			available: true,
+			authenticated: true,
+			budget: null,
+			error: "<html>502 | Bad Gateway</html>",
+		});
+		const tooltip = tooltipValue(item.tooltip);
+		assert.ok(tooltip.includes("\\<html\\>502 \\| Bad Gateway\\</html\\>"), tooltip);
+	});
+
 	test("tooltip omits reset time when resetsAt is absent", () => {
 		manager.updateClaude({
 			available: true,

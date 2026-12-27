@@ -1,0 +1,3 @@
+kind: Bug Fixes
+body: Show "soon" instead of "in 0m" for imminent resets, escape HTML/pipe characters in error tooltips, and handle CRLF/stdout sign-in errors from Antigravity
+time: 2026-12-27T11:15:22.097161-06:00

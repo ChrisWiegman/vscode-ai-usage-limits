@@ -68,7 +68,7 @@ suite("antigravityUsage", () => {
 	});
 
 	test("tells a used-up limit from an unavailable one when the number is left out", () => {
-		const text = "Gemini Models\tWeekly Limit Remaining\t0%\t\nGemini Models\tFive Hour Limit Remaining\tdisabled\t\n";
+		const text = "Gemini Models\tWeekly Limit Remaining\t0%\t\r\nGemini Models\tFive Hour Limit Remaining\tdisabled\t\r\n";
 		const budget = parseAntigravityUsage(answer([WEEKLY, FIVE_HOUR], text));
 
 		assert.strictEqual(budget.oneWeek?.used, 100);
@@ -94,6 +94,9 @@ suite("antigravityUsage", () => {
 		assert.deepStrictEqual(execFile.firstCall.args.slice(0, 2), ["/fake/agy", ["--log-file", os.devNull, "usage", "--json"]]);
 
 		reply(new Error("exit 1"), "", "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.\n");
+		await assert.rejects(readAntigravityUsage("/fake/agy"), NotSignedInError);
+
+		reply(new Error("exit 1"), "Please sign in to continue\n", "");
 		await assert.rejects(readAntigravityUsage("/fake/agy"), NotSignedInError);
 
 		reply(new Error("exit 1"), "", "no network\n");
