@@ -102,12 +102,10 @@ If you want to stop seeing that warning, run `Trusted Domains: Manage Trusted Do
 
 When the API response does not include a pre-computed cost field, costs are estimated using hardcoded list pricing:
 
-| Service | Model assumed | Input | Output | Cache write | Cache read |
-|---------|--------------|-------|--------|-------------|------------|
-| Anthropic | Claude 3.5 Sonnet | $3 / 1M | $15 / 1M | $3.75 / 1M | $0.30 / 1M |
-| OpenAI | GPT-4o | $5 / 1M | $15 / 1M | — | — |
+- **Anthropic**: the [list price](https://platform.claude.com/docs/en/about-claude/pricing) of the model that each response came from, including cache reads and writes and fast mode. Unknown models are priced as Claude Sonnet 4 ($3 / 1M input, $15 / 1M output). The prices are in `src/claudePricing.ts`.
+- **OpenAI**: GPT-4o is assumed ($5 / 1M input, $15 / 1M output).
 
-Cache pricing applies only to the Anthropic JSONL local-file fallback path. Actual costs may differ if you use other models or have negotiated pricing.
+Actual costs may differ, for example with negotiated pricing.
 
 ## Testing
 
@@ -145,6 +143,7 @@ src/
   statusBarManager.ts   Creates and updates the two status bar items
   fetchWithRetry.ts     Fetch wrapper with retry/back-off logic
   claudePaths.ts        Locates Claude Code's configuration directory
+  claudePricing.ts      Anthropic list prices and cost estimation
   claudeTokenRefresher.ts  Renews an expired Claude Code token through the `claude` CLI
   sharedCache.ts        In-memory cache keyed by token hash
   providers/
@@ -155,6 +154,7 @@ test/
   suite/
     index.ts            Mocha suite loader
     extension.test.ts
+    claudePricing.test.ts
     claudeProvider.test.ts
     claudeTokenRefresher.test.ts
     fetchWithRetry.test.ts

@@ -24,6 +24,7 @@ import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
 import { claudeConfigDir } from "../claudePaths";
+import { ClaudeUsage, estimateClaudeCost } from "../claudePricing";
 import { findClaudeCli, refreshClaudeToken } from "../claudeTokenRefresher";
 import { RateLimitError, fetchWithRetry } from "../fetchWithRetry";
 import { getRateLimitBackoff, readCache, tokenKey, writeCache, writeRateLimitBackoff } from "../sharedCache";
@@ -80,20 +81,14 @@ interface ClaudeOAuthUsageResponse {
 	seven_day?: ClaudeOAuthUsageWindow;
 }
 
-interface ClaudeProjectUsage {
-	input_tokens?: number;
-	output_tokens?: number;
-	cache_creation_input_tokens?: number;
-	cache_read_input_tokens?: number;
-}
-
 interface ClaudeProjectEvent {
 	timestamp?: string;
 	requestId?: string;
 	message?: {
 		id?: string;
+		model?: string;
 		role?: string;
-		usage?: ClaudeProjectUsage;
+		usage?: ClaudeUsage;
 	};
 }
 
@@ -422,11 +417,7 @@ function extractAnthropicCost(data: AnthropicUsageResponse): number {
 				return sum + entry.cost;
 			}
 
-			// Estimate from token counts (Claude 3.5 Sonnet list pricing).
-			const inputCost = ((entry.input_tokens ?? 0) / 1_000_000) * 3.0;
-			const outputCost = ((entry.output_tokens ?? 0) / 1_000_000) * 15.0;
-
-			return sum + inputCost + outputCost;
+			return sum + estimateClaudeCost(entry);
 		}, 0);
 	}
 
@@ -535,8 +526,7 @@ export function estimateClaudeUsageFromJsonl(
 			seen.add(id);
 		}
 
-		const usage = event.message.usage;
-		const cost = estimateClaudeCostFromUsage(usage);
+		const cost = estimateClaudeCost(event.message.usage, event.message.model);
 
 		if (cost <= 0) continue;
 
@@ -549,19 +539,4 @@ export function estimateClaudeUsageFromJsonl(
 	}
 
 	return { fiveHour, oneWeek, sawUsage };
-}
-
-function estimateClaudeCostFromUsage(usage: ClaudeProjectUsage): number {
-	const inputTokens = usage.input_tokens ?? 0;
-	const outputTokens = usage.output_tokens ?? 0;
-	const cacheCreateTokens = usage.cache_creation_input_tokens ?? 0;
-	const cacheReadTokens = usage.cache_read_input_tokens ?? 0;
-
-	// Approximate Claude Sonnet list pricing.
-	const inputCost = (inputTokens / 1_000_000) * 3.0;
-	const outputCost = (outputTokens / 1_000_000) * 15.0;
-	const cacheCreateCost = (cacheCreateTokens / 1_000_000) * 3.75;
-	const cacheReadCost = (cacheReadTokens / 1_000_000) * 0.30;
-
-	return inputCost + outputCost + cacheCreateCost + cacheReadCost;
 }
