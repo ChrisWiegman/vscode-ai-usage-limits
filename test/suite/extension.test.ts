@@ -22,6 +22,7 @@ suite("extension activation", () => {
 	let updateOpenAIStub: sinon.SinonStub;
 	let setRefreshInfoStub: sinon.SinonStub;
 	let onDidChangeFn: (()=> void) | undefined;
+	let onDidChangeSessionsFn: (()=> void) | undefined;
 
 	setup(() => {
 		sandbox = sinon.createSandbox();
@@ -53,12 +54,17 @@ suite("extension activation", () => {
 			return { dispose: noop };
 		});
 		sandbox.stub(vscode.env, "openExternal").resolves(true);
+		// These events are getters, so stubbing them as methods has no effect.
 		onDidChangeFn = undefined;
-		sandbox.stub(vscode.extensions, "onDidChange").callsFake((fn) => {
-			onDidChangeFn = fn as ()=> void;
+		onDidChangeSessionsFn = undefined;
+		sandbox.stub(vscode.extensions, "onDidChange").get(() => (fn: ()=> void) => {
+			onDidChangeFn = fn;
 			return { dispose: noop };
 		});
-		sandbox.stub(vscode.authentication, "onDidChangeSessions").returns({ dispose: noop });
+		sandbox.stub(vscode.authentication, "onDidChangeSessions").get(() => (fn: ()=> void) => {
+			onDidChangeSessionsFn = fn;
+			return { dispose: noop };
+		});
 
 		getClaudeStatusStub = sandbox.stub(ClaudeProvider.prototype, "getStatus").callsFake(async () => claudeStatus);
 		getOpenAIStatusStub = sandbox.stub(OpenAIProvider.prototype, "getStatus").callsFake(async () => openaiStatus);
@@ -186,6 +192,18 @@ suite("extension activation", () => {
 		assert.strictEqual(getOpenAIStatusStub.callCount, 1, "no retry when both extensions were found");
 	});
 
+	test("refreshes on auth-session changes, but not extension changes, once both companions are present", async () => {
+		await extensionModule.activate(fakeContext());
+
+		onDidChangeFn!();
+		await fakeClock.tickAsync(5_000);
+		assert.strictEqual(getClaudeStatusStub.callCount, 1);
+
+		onDidChangeSessionsFn!();
+		await fakeClock.tickAsync(5_000);
+		assert.strictEqual(getClaudeStatusStub.callCount, 2);
+	});
+
 	test("cancels the startup retry on dispose", async () => {
 		claudeStatus = { available: false, authenticated: false, budget: null, error: null };
 
@@ -204,11 +222,13 @@ suite("extension activation", () => {
 	});
 
 	test("cancels the debounce timer on dispose so it does not update disposed status bar items", async () => {
+		// Extension changes only matter while a companion is missing.
+		openaiStatus = { available: false, authenticated: false, budget: null, error: null };
 		const context = fakeContext();
 		await extensionModule.activate(context);
 
 		// Simulate an extension change event that starts the 5-second debounce window.
-		onDidChangeFn?.();
+		onDidChangeFn!();
 
 		// Dispose all subscriptions immediately — simulates deactivation or host
 		// reload while a debounce is still pending.

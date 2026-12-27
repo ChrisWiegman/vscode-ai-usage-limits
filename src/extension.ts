@@ -182,10 +182,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	});
 
 	const debouncedRefresh = (): void => {
-		// Once both companions are confirmed present, extension-list changes are
-		// not actionable — skip the debounce to avoid unnecessary API calls.
-		if (allCompanionsAvailable) return;
-
 		if (debounceTimer !== undefined) {
 			clearTimeout(debounceTimer);
 		}
@@ -199,7 +195,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	// Subscribe before the initial refresh so we never miss a change event
 	// that fires during startup before our listener is registered.
 	context.subscriptions.push(
-		vscode.extensions.onDidChange(debouncedRefresh),
+		vscode.extensions.onDidChange(() => {
+			// Once both companions are confirmed present, extension-list changes are
+			// not actionable — skip them to avoid unnecessary API calls.
+			if (!allCompanionsAvailable) debouncedRefresh();
+		}),
 	);
 
 	// Refresh when authentication sessions change (user signs in/out)
