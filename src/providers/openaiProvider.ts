@@ -34,6 +34,9 @@ const MAX_ERROR_DETAIL = 300;
 const COST_PER_1K_INPUT = 0.005;
 const COST_PER_1K_OUTPUT = 0.015;
 
+/** How many session files to search for a rate-limit snapshot, newest first. */
+const MAX_ROLLOUT_FILES = 20;
+
 /** Shape of the Codex auth credentials file. */
 interface CodexAuth {
 	OPENAI_API_KEY?: string;
@@ -186,18 +189,21 @@ export class OpenAIProvider {
 	private readBudgetFromCodexSessions(): BudgetInfo | null {
 		const codexHome = process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex");
 		const sessionsRoot = path.join(codexHome, "sessions");
-		const latestRollout = findLatestRolloutFile(sessionsRoot);
 
-		if (!latestRollout) return null;
+		// A session has no snapshot until its first response, so the newest file
+		// alone is not enough: right after starting one, it would hide the usage.
+		for (const { file, mtimeMs } of findRolloutFiles(sessionsRoot).slice(0, MAX_ROLLOUT_FILES)) {
+			try {
+				const raw = fs.readFileSync(file, "utf8");
+				const budget = parseCodexRateLimitsFromRollout(raw, new Date(mtimeMs));
 
-		try {
-			const raw = fs.readFileSync(latestRollout, "utf8");
-			const stat = fs.statSync(latestRollout);
-
-			return parseCodexRateLimitsFromRollout(raw, stat.mtime);
-		} catch {
-			return null;
+				if (budget) return budget;
+			} catch {
+				// Unreadable – try the next one.
+			}
 		}
+
+		return null;
 	}
 
 	private async fetchPeriod(
@@ -338,13 +344,13 @@ export function extractOpenAICost(
 	return dayCost * ratio;
 }
 
-function findLatestRolloutFile(root: string): string | null {
-	if (!fs.existsSync(root)) return null;
+/** All session files under `root`, most recently written first. */
+function findRolloutFiles(root: string): Array<{ file: string; mtimeMs: number }> {
+	if (!fs.existsSync(root)) return [];
 
 	const stack: string[] = [root];
 
-	let latestPath: string | null = null;
-	let latestMtime = 0;
+	const files: Array<{ file: string; mtimeMs: number }> = [];
 
 	while (stack.length > 0) {
 		const current = stack.pop()!;
@@ -370,24 +376,15 @@ function findLatestRolloutFile(root: string): string | null {
 				continue;
 			}
 
-			let stat: fs.Stats;
-
 			try {
-				stat = fs.statSync(fullPath);
+				files.push({ file: fullPath, mtimeMs: fs.statSync(fullPath).mtimeMs });
 			} catch {
-				continue;
-			}
-
-			const mtime = stat.mtimeMs;
-
-			if (mtime > latestMtime) {
-				latestMtime = mtime;
-				latestPath = fullPath;
+				// Removed since it was listed.
 			}
 		}
 	}
 
-	return latestPath;
+	return files.sort((a, b) => b.mtimeMs - a.mtimeMs);
 }
 
 export function parseCodexRateLimitsFromRollout(raw: string, fallbackTimestamp?: Date): BudgetInfo | null {

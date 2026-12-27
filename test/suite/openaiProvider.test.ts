@@ -128,6 +128,27 @@ suite("OpenAIProvider", () => {
 		assert.strictEqual(budget.oneWeek?.unit, "percent");
 	});
 
+	test("looks past a newer session that has no rate limits yet", async () => {
+		stubForSource(fs, "existsSync").returns(true);
+		stubForSource(fs, "readdirSync").returns(["new.jsonl", "old.jsonl"].map((name) => ({
+			name,
+			isDirectory: () => false,
+			isFile: () => true,
+		})));
+		stubForSource(fs, "statSync").callsFake((file: string) => ({
+			mtimeMs: Date.now() - (file.endsWith("new.jsonl") ? 0 : 60_000),
+		}));
+		readFileSyncStub.callsFake((file: string) => {
+			if (file.endsWith("new.jsonl")) return JSON.stringify({ type: "session_meta" });
+			if (file.endsWith("old.jsonl")) return rollout({ primary: { used_percent: 64, window_minutes: 300 } });
+			throw new Error("ENOENT");
+		});
+
+		const budget = await provider.fetchBudget("eyJ.fake.jwt");
+
+		assert.strictEqual(budget.fiveHour?.used, 64);
+	});
+
 	test("returns cached budget without hitting the network when cache is fresh", async () => {
 		const token = "sk-openai-test";
 		const key = tokenKey(token);
@@ -386,6 +407,14 @@ suite("parseCodexRateLimitsFromRollout", () => {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+function rollout(rateLimits: object, ageMinutes = 1): string {
+	return JSON.stringify({
+		type: "event_msg",
+		timestamp: new Date(Date.now() - ageMinutes * 60_000).toISOString(),
+		payload: { type: "token_count", rate_limits: rateLimits },
+	});
+}
 
 function fakeExtension(): Partial<vscode.Extension<unknown>> {
 	return { exports: {} };
