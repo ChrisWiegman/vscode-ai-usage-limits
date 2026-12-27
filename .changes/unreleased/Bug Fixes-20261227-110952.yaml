@@ -1,3 +1,0 @@
-kind: Bug Fixes
-body: Ignore directories when locating the Claude, Codex, and Antigravity CLI executables
-time: 2026-12-27T11:09:52.161011-06:00

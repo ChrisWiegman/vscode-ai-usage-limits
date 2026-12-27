@@ -1,3 +1,0 @@
-kind: Bug Fixes
-body: "Fix refresh timing in the tooltip, which always read \"just now\"; it now shows clock times and when the data was really fetched"
-time: 2026-12-27T10:07:30.000000-06:00

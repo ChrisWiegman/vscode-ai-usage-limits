@@ -1,3 +1,0 @@
-kind: Bug Fixes
-body: Use the hashed macOS Keychain service name when `CLAUDE_CONFIG_DIR` is set
-time: 2026-12-27T11:08:26.371871-06:00

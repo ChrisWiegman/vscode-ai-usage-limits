@@ -1,3 +1,0 @@
-kind: Bug Fixes
-body: Ignore whitespace-only and non-finite `Retry-After` headers instead of retrying immediately or producing invalid dates
-time: 2026-12-27T11:10:32.059152-06:00

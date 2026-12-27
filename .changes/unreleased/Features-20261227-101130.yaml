@@ -1,3 +1,0 @@
-kind: Features
-body: "Support `CLAUDE_CONFIG_DIR` for the Claude credentials file and local usage data"
-time: 2026-12-27T10:11:30.000000-06:00

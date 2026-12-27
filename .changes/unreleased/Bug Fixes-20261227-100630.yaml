@@ -1,3 +1,0 @@
-kind: Bug Fixes
-body: "Fix timeouts being shown as \"Please log in\", and give an expired Claude sign-in enough time to renew"
-time: 2026-12-27T10:06:30.000000-06:00

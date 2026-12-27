@@ -1,3 +1,0 @@
-kind: Chores
-body: Update project dependencies and GitHub Actions, compile with TypeScript 7, and raise the minimum VS Code version to 1.150
-time: 2026-12-27T10:00:00.000000-06:00

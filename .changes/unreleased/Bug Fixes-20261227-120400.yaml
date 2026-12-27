@@ -1,3 +1,0 @@
-kind: Bug Fixes
-body: "Keep showing the last known usage after a window reload too, and in new windows, when a refresh fails"
-time: 2026-12-27T12:04:00.000000-06:00

@@ -1,3 +1,0 @@
-kind: Bug Fixes
-body: "Find the Claude sign-in in the macOS Keychain when `CLAUDE_CONFIG_DIR` has accented characters"
-time: 2026-12-27T12:51:00.000000-06:00

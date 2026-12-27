@@ -1,3 +1,0 @@
-kind: Bug Fixes
-body: Coordinate Claude token renewal cooldown across VS Code windows via the shared cache
-time: 2026-12-27T11:18:28.399405-06:00

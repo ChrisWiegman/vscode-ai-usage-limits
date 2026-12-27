@@ -1,3 +1,0 @@
-kind: Bug Fixes
-body: Ignore malformed cached usage values that could break status bar updates.
-time: 2026-12-27T10:20:16.314271-06:00
