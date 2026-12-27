@@ -1,4 +1,5 @@
 import * as assert from "assert";
+import * as crypto from "crypto";
 import * as vscode from "vscode";
 import * as path from "path";
 import * as sinon from "sinon";
@@ -10,6 +11,7 @@ import {
 	ClaudeProvider,
 	EXPIRED_TOKEN_MESSAGE,
 	REJECTED_TOKEN_MESSAGE,
+	claudeKeychainService,
 	estimateClaudeUsageFromJsonl,
 	extractCredential,
 	extractToken,
@@ -468,6 +470,20 @@ suite("ClaudeProvider", () => {
 // ---------------------------------------------------------------------------
 // extractToken unit tests
 // ---------------------------------------------------------------------------
+
+suite("claudeKeychainService", () => {
+	test("uses the base service name when CLAUDE_CONFIG_DIR is unset or empty", () => {
+		assert.strictEqual(claudeKeychainService(undefined), "Claude Code-credentials");
+		assert.strictEqual(claudeKeychainService(""), "Claude Code-credentials");
+	});
+
+	test("appends the 8-char SHA-256 suffix when CLAUDE_CONFIG_DIR is set", () => {
+		const dir = "/custom/claude";
+		const expectedHash = crypto.createHash("sha256").update(dir).digest("hex").slice(0, 8);
+
+		assert.strictEqual(claudeKeychainService(dir), `Claude Code-credentials-${expectedHash}`);
+	});
+});
 
 suite("extractToken", () => {
 	test("extracts OAuth token from claudeAiOauth field", () => {

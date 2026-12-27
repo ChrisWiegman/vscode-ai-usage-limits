@@ -20,6 +20,7 @@
  */
 
 import { execFile } from "child_process";
+import * as crypto from "crypto";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -158,7 +159,7 @@ export class ClaudeProvider {
 				const raw = await new Promise<string>((resolve, reject) => {
 					const child = execFile(
 						"security",
-						["find-generic-password", "-a", account, "-w", "-s", KEYCHAIN_SERVICE],
+						["find-generic-password", "-a", account, "-w", "-s", claudeKeychainService()],
 						{ encoding: "utf8", timeout: 2_000, killSignal: "SIGKILL" },
 						(error, stdout) => {
 							if (error) reject(error);
@@ -334,6 +335,19 @@ export class ClaudeProvider {
 
 function notAvailable(): ProviderStatus {
 	return { available: false, authenticated: false, budget: null, error: null };
+}
+
+/**
+ * Returns the macOS Keychain service name used by Claude Code.
+ * When `CLAUDE_CONFIG_DIR` is set, Claude Code appends the first 8 hex chars
+ * of the path's SHA-256 digest so separate config directories do not collide.
+ */
+export function claudeKeychainService(configDir = process.env.CLAUDE_CONFIG_DIR): string {
+	if (!configDir) return KEYCHAIN_SERVICE;
+
+	const suffix = crypto.createHash("sha256").update(configDir).digest("hex").slice(0, 8);
+
+	return `${KEYCHAIN_SERVICE}-${suffix}`;
 }
 
 /**
