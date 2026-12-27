@@ -1,0 +1,3 @@
+kind: Bug Fixes
+body: "Fix \"No usage yet\" being shown after a rate limit ended"
+time: 2026-12-27T10:03:30.000000-06:00

@@ -42,8 +42,9 @@ interface SerializedBudget {
 }
 
 interface CacheEntry {
-	fetchedAt: string;
-	budget: SerializedBudget;
+	/** Absent when the entry only holds a backoff marker. */
+	fetchedAt?: string;
+	budget?: SerializedBudget;
 	/** ISO timestamp set when the API returned 429; skip fetches until this time. */
 	backoffUntil?: string;
 }
@@ -65,21 +66,21 @@ export function tokenKey(token: string): string {
  *  fetch returned no data — callers must not retry the API for a cache hit. */
 export function readCache(key: string): BudgetInfo | null {
 	try {
-		const raw = fs.readFileSync(CACHE_PATH, "utf8");
-		const file = JSON.parse(raw) as CacheFile;
-		const entry = file[key];
+		const entry = readCacheFile()[key];
 
-		if (!entry?.fetchedAt) {
+		if (!entry?.fetchedAt || !entry.budget) {
 			return null;
 		}
 
-		const age = Date.now() - new Date(entry.fetchedAt).getTime();
+		const fetchedAt = new Date(entry.fetchedAt);
+		const age = Date.now() - fetchedAt.getTime();
 
-		if (age > CACHE_TTL_MS) {
+		// Written so that an unparsable date (NaN) or one in the future is a miss.
+		if (!(age >= 0 && age <= CACHE_TTL_MS)) {
 			return null;
 		}
 
-		return deserializeBudget(entry.budget ?? { fiveHour: null, oneWeek: null });
+		return deserializeBudget(entry.budget);
 	} catch {
 		return null;
 	}
@@ -98,34 +99,14 @@ export function clearCache(): void {
 /** Persists budget data to the shared cache file.  Failures are silently
  *  swallowed — the extension continues to work without cross-window dedup. */
 export function writeCache(key: string, budget: BudgetInfo): void {
-	try {
-		let file: CacheFile = {};
-
-		try {
-			const raw = fs.readFileSync(CACHE_PATH, "utf8");
-
-			file = JSON.parse(raw) as CacheFile;
-		} catch {
-			// File absent or corrupt — start fresh.
-		}
-
-		fs.mkdirSync(path.dirname(CACHE_PATH), { recursive: true });
-
-		file[key] = { fetchedAt: new Date().toISOString(), budget: serializeBudget(budget) };
-
-		fs.writeFileSync(CACHE_PATH, JSON.stringify(file), "utf8");
-	} catch {
-		// Cache write failure is non-fatal.
-	}
+	updateEntry(key, () => ({ fetchedAt: new Date().toISOString(), budget: serializeBudget(budget) }));
 }
 
 /** Returns the time until which API calls should be skipped for this token key,
  *  or null if no active backoff entry exists. */
 export function getRateLimitBackoff(key: string): Date | null {
 	try {
-		const raw = fs.readFileSync(CACHE_PATH, "utf8");
-		const file = JSON.parse(raw) as CacheFile;
-		const entry = file[key];
+		const entry = readCacheFile()[key];
 
 		if (!entry?.backoffUntil) return null;
 
@@ -140,29 +121,41 @@ export function getRateLimitBackoff(key: string): Date | null {
 }
 
 /** Writes a rate-limit backoff marker so all windows skip the API until `until`.
- *  Any previously cached budget data is preserved so callers can still display it. */
+ *  Previously cached budget data is preserved; without any, the entry holds only
+ *  the marker, so it is not mistaken for "no usage" once the backoff ends. */
 export function writeRateLimitBackoff(key: string, until: Date): void {
+	updateEntry(key, (existing) => ({ ...existing, backoffUntil: until.toISOString() }));
+}
+
+// ---------------------------------------------------------------------------
+// File helpers
+// ---------------------------------------------------------------------------
+
+/** Reads the whole cache file. Throws when it is absent or corrupt. */
+function readCacheFile(): CacheFile {
+	const file: unknown = JSON.parse(fs.readFileSync(CACHE_PATH, "utf8"));
+
+	if (typeof file !== "object" || file === null || Array.isArray(file)) {
+		throw new Error("Unexpected cache file contents");
+	}
+
+	return file as CacheFile;
+}
+
+/** Replaces one entry. Failures are swallowed. */
+function updateEntry(key: string, update: (existing: CacheEntry | undefined)=> CacheEntry): void {
 	try {
 		let file: CacheFile = {};
 
 		try {
-			const raw = fs.readFileSync(CACHE_PATH, "utf8");
-
-			file = JSON.parse(raw) as CacheFile;
+			file = readCacheFile();
 		} catch {
 			// File absent or corrupt — start fresh.
 		}
 
+		file[key] = update(file[key]);
+
 		fs.mkdirSync(path.dirname(CACHE_PATH), { recursive: true });
-
-		const existing = file[key];
-
-		file[key] = {
-			fetchedAt: existing?.fetchedAt ?? new Date().toISOString(),
-			budget: existing?.budget ?? { fiveHour: null, oneWeek: null },
-			backoffUntil: until.toISOString(),
-		};
-
 		fs.writeFileSync(CACHE_PATH, JSON.stringify(file), "utf8");
 	} catch {
 		// Cache write failure is non-fatal.

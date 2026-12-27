@@ -2,7 +2,7 @@ import * as assert from "assert";
 import * as sinon from "sinon";
 import { stubForSource } from "./stubs";
 import fs = require("fs");
-import { readCache, writeCache, clearCache, tokenKey, CACHE_TTL_MS, CACHE_PATH } from "../../src/sharedCache";
+import { readCache, writeCache, writeRateLimitBackoff, getRateLimitBackoff, clearCache, tokenKey, CACHE_TTL_MS, CACHE_PATH } from "../../src/sharedCache";
 
 suite("sharedCache", () => {
 	let readFileSyncStub: sinon.SinonStub;
@@ -182,6 +182,35 @@ suite("sharedCache", () => {
 
 	test("an entry written during one poll is stale at the next, 5 minutes after that poll began", () => {
 		assert.ok(CACHE_TTL_MS < 5 * 60 * 1000 - 10_000);
+	});
+
+	test("treats an unparsable or future fetchedAt as a miss", () => {
+		for (const fetchedAt of ["garbage", new Date(Date.now() + 60_000).toISOString()]) {
+			readFileSyncStub.returns(JSON.stringify({ mykey: { fetchedAt, budget: { fiveHour: null, oneWeek: null } } }));
+			assert.strictEqual(readCache("mykey"), null);
+		}
+	});
+
+	test("replaces a cache file that holds something other than an object", () => {
+		readFileSyncStub.returns("null");
+		writeCache("mykey", { fiveHour: null, oneWeek: null });
+		assert.ok(writeFileSyncStub.calledOnce);
+	});
+
+	// -------------------------------------------------------------------------
+	// writeRateLimitBackoff
+	// -------------------------------------------------------------------------
+
+	test("a backoff without earlier data is not a cache hit once it ends", () => {
+		readFileSyncStub.throws(new Error("ENOENT"));
+		const until = new Date(Date.now() + 60_000);
+
+		writeRateLimitBackoff("mykey", until);
+		readFileSyncStub.resetBehavior();
+		readFileSyncStub.returns(writeFileSyncStub.firstCall.args[1]);
+
+		assert.deepStrictEqual(getRateLimitBackoff("mykey"), until);
+		assert.strictEqual(readCache("mykey"), null);
 	});
 
 	// -------------------------------------------------------------------------
