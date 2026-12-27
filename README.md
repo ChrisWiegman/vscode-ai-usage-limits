@@ -87,7 +87,7 @@ OpenAI's usage endpoint returns data aggregated by UTC calendar day. The 5-hour 
 
 When authenticated through Claude OAuth or ChatGPT/Codex OAuth, the extension shows **percentage utilization** for the 5-hour and 7-day windows instead of USD spend.
 
-For Codex, those percentages come from the latest local rollout snapshot. Older snapshots are intentionally ignored once they are too stale, so the UI may show `No usage yet` rather than a misleading old value.
+For Codex, those percentages come from the latest local rollout snapshot. A snapshot is ignored once its window has reset (or, when the reset time is unknown, once it is older than half the window), so the UI may show `No usage yet` rather than a misleading old value.
 
 ### Trusted-Domain Prompts
 

@@ -390,6 +390,16 @@ suite("parseCodexRateLimitsFromRollout", () => {
 		assert.strictEqual(monthly!.oneWeek, null);
 	});
 
+	test("goes by resets_at rather than snapshot age when it is known", () => {
+		const inSeconds = (minutes: number) => Math.floor(Date.now() / 1000) + minutes * 60;
+		const parse = (ageMinutes: number, resets_at: number) => parseCodexRateLimitsFromRollout(
+			rollout({ primary: { used_percent: 80, window_minutes: 300, resets_at } }, ageMinutes),
+		)!.fiveHour;
+
+		assert.strictEqual(parse(240, inSeconds(30))!.used, 80, "old, but its window is still running");
+		assert.strictEqual(parse(60, inSeconds(-10)), null, "recent, but its window has reset");
+	});
+
 	test("prefers the rollout resets_at timestamp when present", () => {
 		const snapshotTime = new Date(Date.now() - 60 * 60 * 1000);
 		const explicitReset = Math.floor((Date.now() + 42 * 60 * 1000) / 1000);

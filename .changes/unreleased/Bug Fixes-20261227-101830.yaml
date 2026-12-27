@@ -1,0 +1,3 @@
+kind: Bug Fixes
+body: "Fix Codex usage being shown after its window reset, or hidden before that"
+time: 2026-12-27T10:18:30.000000-06:00
