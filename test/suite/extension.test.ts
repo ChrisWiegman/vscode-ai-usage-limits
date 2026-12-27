@@ -220,6 +220,26 @@ suite("extension activation", () => {
 		assert.strictEqual(status.authenticated, true);
 	});
 
+	test("ignores a refresh that finishes after deactivation", async () => {
+		let answer: (status: ProviderStatus)=> void = noop;
+		getClaudeStatusStub.callsFake(() => new Promise((resolve) => {
+			answer = resolve;
+		}));
+		const context = fakeContext();
+		const activation = extensionModule.activate(context);
+		await fakeClock.tickAsync(0);
+
+		for (const subscription of context.subscriptions) subscription.dispose();
+		const lineCount = output.lines.length;
+		answer(claudeStatus);
+		await activation;
+
+		assert.strictEqual(updateClaudeStub.callCount, 1, "only the loading state");
+		assert.strictEqual(output.lines.length, lineCount);
+		await fakeClock.tickAsync(5 * 60 * 1000);
+		assert.strictEqual(getClaudeStatusStub.callCount, 1);
+	});
+
 	test("cancels the startup retry on dispose", async () => {
 		claudeStatus = { available: false, authenticated: false, budget: null, error: null };
 

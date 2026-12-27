@@ -99,6 +99,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	// are irrelevant — only auth-session changes warrant a refresh.
 	let allCompanionsAvailable = false;
 
+	// Set on deactivation. A refresh that is still in flight then must not touch
+	// the disposed status bar item or output channel.
+	let disposed = false;
 	let nextPollAt = new Date(Date.now() + REFRESH_INTERVAL_MS);
 
 	// Returns true if any companion extension was not yet registered (retry needed).
@@ -116,16 +119,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 			// hold back the other.
 			const [claudeStatus, openaiStatus] = await Promise.all([
 				statusOf(claude, "Claude").then((status) => {
-					statusBar.updateClaude(status);
+					if (!disposed) statusBar.updateClaude(status);
 
 					return status;
 				}),
 				statusOf(openai, "Codex").then((status) => {
-					statusBar.updateOpenAI(status);
+					if (!disposed) statusBar.updateOpenAI(status);
 
 					return status;
 				}),
 			]);
+
+			if (disposed) return false;
 
 			const timestamp = new Date().toLocaleTimeString();
 
@@ -172,6 +177,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	// entire status bar down with it.
 	context.subscriptions.push({
 		dispose(): void {
+			disposed = true;
+
 			if (debounceTimer !== undefined) {
 				clearTimeout(debounceTimer);
 				debounceTimer = undefined;
@@ -205,10 +212,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 		vscode.authentication.onDidChangeSessions(debouncedRefresh),
 	);
 
-	// Initial fetch
-	const anyUnavailable = await refresh();
-
-	// Periodic refresh
+	// Periodic refresh. Started before the initial fetch so that a deactivation
+	// during that fetch already finds the timer among the subscriptions.
 	const timer = setInterval(() => {
 		nextPollAt = new Date(Date.now() + REFRESH_INTERVAL_MS);
 		void refresh();
@@ -216,11 +221,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
 	context.subscriptions.push({ dispose: () => clearInterval(timer) });
 
+	// Initial fetch
+	const anyUnavailable = await refresh();
+
 	// One-time delayed retry: onStartupFinished does not guarantee all
 	// extensions are registered yet. Only schedule when a companion extension
 	// (Claude or Codex) was missing from the initial check, so we don't retry
 	// needlessly when both were already visible.
-	if (anyUnavailable) {
+	if (anyUnavailable && !disposed) {
 		const startupRetry = setTimeout(() => {
 			void refresh();
 		}, 10_000);
