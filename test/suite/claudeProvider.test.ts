@@ -283,6 +283,18 @@ suite("ClaudeProvider", () => {
 		assert.ok(Math.abs(budget.oneWeek!.used - 1.2) < 0.0001);
 	});
 
+	test("skips session files last written before the 7-day window", async () => {
+		fetchStub.resolves(fakeResponse({}, 404));
+		existsSyncStub.returns(true);
+		readdirSyncStub.returns([fakeDirent("old.jsonl", false)]);
+		stubForSource(fs, "statSync").returns({ mtimeMs: Date.now() - 8 * 24 * 60 * 60 * 1000 });
+
+		const budget = await provider.fetchBudget("sk-ant-api03-test");
+
+		assert.strictEqual(budget.oneWeek, null);
+		assert.ok(!readFileSyncStub.getCalls().some((call) => String(call.args[0]).endsWith("old.jsonl")));
+	});
+
 	test("reports a rejected OAuth token instead of showing no usage", async () => {
 		getExtensionStub.withArgs(EXTENSION_ID).returns(fakeExtension());
 		readFileSyncStub.returns(JSON.stringify({ claudeAiOauth: { accessToken: "sk-ant-oat01-revoked" } }));

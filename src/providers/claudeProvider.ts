@@ -240,7 +240,7 @@ export class ClaudeProvider {
 		]);
 
 		if (fiveHour === null && oneWeek === null) {
-			const fallback = this.readBudgetFromClaudeProjects(fiveHoursAgo, oneWeekAgo, now);
+			const fallback = await this.readBudgetFromClaudeProjects(fiveHoursAgo, oneWeekAgo, now);
 
 			if (fallback) return fallback;
 		}
@@ -283,16 +283,16 @@ export class ClaudeProvider {
 		return { fiveHour, oneWeek };
 	}
 
-	private readBudgetFromClaudeProjects(
+	private async readBudgetFromClaudeProjects(
 		fiveHoursAgo: Date,
 		oneWeekAgo: Date,
 		now: Date,
-	): BudgetInfo | null {
+	): Promise<BudgetInfo | null> {
 		const projectRoot = path.join(claudeConfigDir(), "projects");
 
 		if (!fs.existsSync(projectRoot)) return null;
 
-		const files = collectJsonlFiles(projectRoot);
+		const files = collectJsonlFiles(projectRoot, oneWeekAgo);
 
 		if (files.length === 0) return null;
 
@@ -304,6 +304,9 @@ export class ClaudeProvider {
 		const seen = new Set<string>();
 
 		for (const file of files) {
+			// A week of sessions can be a lot of data; let other work run in between.
+			await new Promise((resolve) => setImmediate(resolve));
+
 			let raw: string;
 
 			try {
@@ -448,7 +451,8 @@ function extractOAuthUsagePeriod(window: ClaudeOAuthUsageWindow | undefined): Us
 	return period;
 }
 
-function collectJsonlFiles(root: string): string[] {
+/** Session files under `root` written since `since` (older ones hold no usage of interest). */
+function collectJsonlFiles(root: string, since: Date): string[] {
 	const files: string[] = [];
 	const stack: string[] = [root];
 
@@ -469,13 +473,21 @@ function collectJsonlFiles(root: string): string[] {
 
 			if (entry.isDirectory()) {
 				stack.push(fullPath);
-			} else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
+			} else if (entry.isFile() && entry.name.endsWith(".jsonl") && modifiedSince(fullPath, since)) {
 				files.push(fullPath);
 			}
 		}
 	}
 
 	return files;
+}
+
+function modifiedSince(file: string, since: Date): boolean {
+	try {
+		return fs.statSync(file).mtimeMs >= since.getTime();
+	} catch {
+		return true;
+	}
 }
 
 /**
