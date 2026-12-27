@@ -92,6 +92,7 @@ suite("antigravityUsage", () => {
 		reply(null, answer([{ ...WEEKLY, remaining_fraction: 0.5 }]), "");
 		assert.strictEqual((await readAntigravityUsage("/fake/agy")).oneWeek?.used, 50);
 		assert.deepStrictEqual(execFile.firstCall.args.slice(0, 2), ["/fake/agy", ["--log-file", os.devNull, "usage", "--json"]]);
+		assert.strictEqual(execFile.firstCall.args[2].killSignal, "SIGKILL", "a stuck CLI must not outlive the timeout");
 
 		reply(new Error("exit 1"), "", "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.\n");
 		await assert.rejects(readAntigravityUsage("/fake/agy"), NotSignedInError);

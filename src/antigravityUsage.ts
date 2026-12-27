@@ -71,7 +71,13 @@ export async function readAntigravityUsage(cliPath: string): Promise<BudgetInfo>
 	return new Promise((resolve, reject) => {
 		// Every run would otherwise leave a new log file in ~/.gemini.
 		const args = ["--log-file", os.devNull, "usage", "--json"];
-		const options = { cwd: os.tmpdir(), timeout: ANTIGRAVITY_TIMEOUT_MS, windowsHide: true };
+		// SIGKILL, as the callback only runs once the CLI has really stopped.
+		const options = {
+			cwd: os.tmpdir(),
+			timeout: ANTIGRAVITY_TIMEOUT_MS,
+			killSignal: "SIGKILL" as const,
+			windowsHide: true,
+		};
 
 		const child = execFile(cliPath, args, options, (err, stdout, stderr) => {
 			if (err) {
