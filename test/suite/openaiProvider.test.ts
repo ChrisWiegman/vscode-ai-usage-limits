@@ -380,6 +380,16 @@ suite("parseCodexRateLimitsFromRollout", () => {
 		assert.ok(Math.abs(budget!.fiveHour!.resetsAt!.getTime() - expectedReset.getTime()) < 1000);
 	});
 
+	test("does not label one window, or a monthly one, as both 5h and 7d", () => {
+		const weekly = parseCodexRateLimitsFromRollout(rollout({ primary: { used_percent: 9, window_minutes: 10080 }, secondary: null }));
+		assert.strictEqual(weekly!.fiveHour, null);
+		assert.strictEqual(weekly!.oneWeek!.used, 9);
+
+		const monthly = parseCodexRateLimitsFromRollout(rollout({ primary: { used_percent: 9, window_minutes: 43200 } }));
+		assert.strictEqual(monthly!.fiveHour, null);
+		assert.strictEqual(monthly!.oneWeek, null);
+	});
+
 	test("prefers the rollout resets_at timestamp when present", () => {
 		const snapshotTime = new Date(Date.now() - 60 * 60 * 1000);
 		const explicitReset = Math.floor((Date.now() + 42 * 60 * 1000) / 1000);

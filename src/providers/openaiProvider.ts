@@ -53,8 +53,8 @@ interface CodexSessionEvent {
 }
 
 interface CodexRateLimitSnapshot {
-	primary?: CodexRateLimitWindow;
-	secondary?: CodexRateLimitWindow;
+	primary?: CodexRateLimitWindow | null;
+	secondary?: CodexRateLimitWindow | null;
 }
 
 interface CodexRateLimitWindow {
@@ -424,27 +424,18 @@ export function parseCodexRateLimitsFromRollout(raw: string, fallbackTimestamp?:
 	return null;
 }
 
+/**
+ * Returns the window that lasts about `targetMinutes`, or null. Plans can have
+ * just one window, or others (such as monthly), which must not be mislabelled.
+ */
 function pickRateLimitWindow(
 	windows: CodexRateLimitWindow[],
 	targetMinutes: number,
 ): CodexRateLimitWindow | null {
-	let best: CodexRateLimitWindow | null = null;
-	let bestDistance = Number.POSITIVE_INFINITY;
-
-	for (const window of windows) {
-		const duration = window.window_minutes;
-
-		if (typeof duration !== "number") continue;
-
-		const distance = Math.abs(duration - targetMinutes);
-
-		if (distance < bestDistance) {
-			best = window;
-			bestDistance = distance;
-		}
-	}
-
-	return best;
+	return windows.find((window) =>
+		typeof window.window_minutes === "number"
+		&& Math.abs(window.window_minutes - targetMinutes) <= targetMinutes * 0.1,
+	) ?? null;
 }
 
 function toPercentPeriod(

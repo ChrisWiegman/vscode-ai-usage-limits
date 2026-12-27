@@ -59,7 +59,7 @@ Clicking a status bar item opens the corresponding usage/settings page in your b
    - **Claude API key auth**: `GET https://api.anthropic.com/v1/usage` with `start_time` / `end_time`
    - **Claude OAuth auth**: `GET https://api.anthropic.com/api/oauth/usage` for 5-hour and 7-day utilization percentages. If the stored OAuth token has expired (its `expiresAt`), it is renewed first by Claude Code itself: the `claude` CLI is started in stream-json mode, asked to `initialize` (which loads and refreshes its stored credentials, without any model request) and stopped. The expired token is never sent; if it cannot be renewed the status shows that the sign-in expired.
    - **OpenAI API key auth**: `GET https://api.openai.com/v1/usage?date=YYYY-MM-DD` plus `GET /v1/dashboard/billing/subscription`
-   - **Codex ChatGPT OAuth auth**: searches `~/.codex/sessions/` recursively for the most recently modified `.jsonl` file and uses the embedded `rate_limits` snapshot (`300` minute and `10080` minute windows)
+   - **Codex ChatGPT OAuth auth**: searches `~/.codex/sessions/` recursively for the most recently modified `.jsonl` file that has a `rate_limits` snapshot and uses its `300` minute and `10080` minute windows. Windows of other lengths are not shown
 4. The status bar renders one of five compact states per provider (checked in this order):
    - `Please log in` when the companion extension is installed but no usable credentials are found
    - `error` when credentials were found but the data fetch failed and there is no recent usage to show instead
