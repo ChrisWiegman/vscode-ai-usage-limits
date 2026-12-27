@@ -48,6 +48,33 @@ suite("fetchWithRetry", () => {
 		assert.strictEqual(fetchStub.callCount, 1);
 	});
 
+	test("ignores whitespace-only and non-finite Retry-After headers instead of misparsing them", async () => {
+		const clock = sinon.useFakeTimers({ shouldAdvanceTime: false });
+
+		try {
+			fetchStub.onCall(0).resolves(new Response(null, { status: 429, headers: { "Retry-After": "   " } }));
+			fetchStub.onCall(1).resolves(new Response(null, { status: 429, headers: { "Retry-After": "Infinity" } }));
+			fetchStub.onCall(2).resolves(new Response(null, { status: 429, headers: { "Retry-After": "Infinity" } }));
+			fetchStub.onCall(3).resolves(new Response(null, { status: 429, headers: { "Retry-After": "Infinity" } }));
+
+			const pending = fetchWithRetry(URL_UNDER_TEST);
+			// Exhaust exponential backoff (1s + 2s + 4s); neither header should retry immediately or yield Invalid Date.
+			await clock.tickAsync(500);
+			assert.strictEqual(fetchStub.callCount, 1, "whitespace-only header should not retry immediately");
+			await clock.tickAsync(10_000);
+
+			await assert.rejects(pending, (err: unknown) => {
+				assert.ok(err instanceof RateLimitError);
+				assert.strictEqual(err.retryAfter, null);
+				assert.ok(!err.message.includes("Invalid Date"), err.message);
+				return true;
+			});
+			assert.strictEqual(fetchStub.callCount, 4);
+		} finally {
+			clock.restore();
+		}
+	});
+
 	test("describes timeouts and connection failures", async () => {
 		fetchStub.rejects(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
 		await assert.rejects(fetchWithRetry(URL_UNDER_TEST), /api\.example\.com did not respond within 10s/);

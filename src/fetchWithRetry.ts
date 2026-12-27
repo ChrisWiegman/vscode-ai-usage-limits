@@ -91,14 +91,18 @@ function describeFetchError(err: unknown, url: string): unknown {
 function parseRetryAfter(header: string | null): number | null {
 	if (!header) return null;
 
-	const seconds = Number(header);
+	const trimmed = header.trim();
 
-	if (!Number.isNaN(seconds) && seconds >= 0) {
+	if (!trimmed) return null;
+
+	const seconds = Number(trimmed);
+
+	if (Number.isFinite(seconds) && seconds >= 0) {
 		return seconds * 1_000;
 	}
 
 	// HTTP-date format
-	const date = new Date(header);
+	const date = new Date(trimmed);
 
 	if (!Number.isNaN(date.getTime())) {
 		return Math.max(0, date.getTime() - Date.now());
