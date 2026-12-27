@@ -8,6 +8,7 @@ import refresher = require("../../src/claudeTokenRefresher");
 import {
 	ClaudeProvider,
 	EXPIRED_TOKEN_MESSAGE,
+	REJECTED_TOKEN_MESSAGE,
 	estimateClaudeUsageFromJsonl,
 	extractCredential,
 	extractToken,
@@ -280,6 +281,18 @@ suite("ClaudeProvider", () => {
 		assert.ok(Math.abs(budget.fiveHour!.used - 0.6) < 0.0001);
 		assert.ok(Math.abs(budget.oneWeek!.used - 1.2) < 0.0001);
 	});
+
+	test("reports a rejected OAuth token instead of showing no usage", async () => {
+		getExtensionStub.withArgs(EXTENSION_ID).returns(fakeExtension());
+		readFileSyncStub.returns(JSON.stringify({ claudeAiOauth: { accessToken: "sk-ant-oat01-revoked" } }));
+		fetchStub.resolves(fakeResponse({}, 401));
+
+		const status = await provider.getStatus();
+
+		assert.strictEqual(status.error, REJECTED_TOKEN_MESSAGE);
+		assert.strictEqual(writeFileSyncStub.callCount, 0, "a failure is not cached as empty usage");
+	});
+
 	// -------------------------------------------------------------------------
 	// getStatus – expired OAuth token
 	// -------------------------------------------------------------------------

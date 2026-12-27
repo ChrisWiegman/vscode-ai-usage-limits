@@ -51,6 +51,10 @@ export interface StoredCredential {
 export const EXPIRED_TOKEN_MESSAGE =
 	"Claude Code sign-in expired and could not be renewed automatically. Send a message in Claude Code to renew it.";
 
+/** Shown when the usage endpoint does not accept the stored OAuth token. */
+export const REJECTED_TOKEN_MESSAGE =
+	"Claude rejected the stored sign-in. Send a message in Claude Code to renew it, or sign in there again.";
+
 /** A token this close to expiry is treated as expired. */
 const EXPIRY_MARGIN_MS = 60_000;
 
@@ -242,10 +246,6 @@ export class ClaudeProvider {
 	private async fetchOAuthUsage(accessToken: string): Promise<BudgetInfo | null> {
 		// Claude Code OAuth tokens can access a dedicated endpoint that returns
 		// the same 5h/7d utilization percentages shown in Claude.
-		if (!accessToken.startsWith("sk-ant-oat")) {
-			return null;
-		}
-
 		const url = `${API_BASE}/api/oauth/usage`;
 		const response = await fetchWithRetry(url, {
 			headers: {
@@ -256,7 +256,11 @@ export class ClaudeProvider {
 		});
 
 		if (!response.ok) {
-			if (response.status === 401 || response.status === 403) {
+			if (response.status === 401) {
+				throw new Error(REJECTED_TOKEN_MESSAGE);
+			}
+
+			if (response.status === 403) {
 				// Token is not authorized for this endpoint — not an error.
 				return null;
 			}
