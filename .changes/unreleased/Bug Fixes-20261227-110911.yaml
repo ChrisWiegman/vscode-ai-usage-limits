@@ -1,0 +1,3 @@
+kind: Bug Fixes
+body: Clear the cache after an in-flight refresh finishes and reset the Claude token renewal cooldown on Refresh Now
+time: 2026-12-27T11:09:11.422755-06:00

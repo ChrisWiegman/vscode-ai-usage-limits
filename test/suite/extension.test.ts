@@ -2,6 +2,7 @@ import * as assert from "assert";
 import * as sinon from "sinon";
 import * as vscode from "vscode";
 import * as extensionModule from "../../src/extension";
+import refresher = require("../../src/claudeTokenRefresher");
 import sharedCache = require("../../src/sharedCache");
 import { StatusBarManager } from "../../src/statusBarManager";
 import { AntigravityProvider } from "../../src/providers/antigravityProvider";
@@ -318,20 +319,25 @@ suite("extension activation", () => {
 		assert.strictEqual(getClaudeStatusStub.callCount, 3);
 	});
 
-	test("Refresh Now fetches again when a refresh is already running", async () => {
+	test("Refresh Now clears cache and token cooldown after an in-flight refresh settles", async () => {
 		let answer: (status: ProviderStatus)=> void = noop;
 		getClaudeStatusStub.onFirstCall().callsFake(() => new Promise((resolve) => {
 			answer = resolve;
 		}));
-		sandbox.stub(sharedCache, "clearCache");
+		const clearCacheStub = sandbox.stub(sharedCache, "clearCache");
+		const resetCooldownStub = sandbox.stub(refresher, "resetRefreshCooldown");
 		const activation = extensionModule.activate(fakeContext());
 		await fakeClock.tickAsync(0);
 
 		const manual = commandHandlers.get("ai-limits.refresh")!();
+		await fakeClock.tickAsync(0);
+		assert.strictEqual(clearCacheStub.callCount, 0, "waits for in-flight refresh before clearing cache");
 		answer(claudeStatus);
 		await activation;
 		await manual;
 
+		assert.strictEqual(clearCacheStub.callCount, 1);
+		assert.strictEqual(resetCooldownStub.callCount, 1);
 		assert.strictEqual(getClaudeStatusStub.callCount, 2);
 	});
 

@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { resetRefreshCooldown } from "./claudeTokenRefresher";
 import { ANTIGRAVITY_SETTING, AntigravityProvider } from "./providers/antigravityProvider";
 import { ClaudeProvider } from "./providers/claudeProvider";
 import { OpenAIProvider } from "./providers/openaiProvider";
@@ -91,11 +92,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 				}
 			}),
 			vscode.commands.registerCommand(REFRESH_COMMAND, async () => {
-				clearCache();
-
-				// A refresh that is already running may have read the cache before it was
-				// cleared, so joining it is not enough.
+				// Wait for an in-flight refresh to settle before clearing so it cannot
+				// write back to the cache or backoff right before the manual fetch.
 				await activeRefreshPromise;
+				clearCache();
+				resetRefreshCooldown();
 				await refresh();
 			}),
 		);
