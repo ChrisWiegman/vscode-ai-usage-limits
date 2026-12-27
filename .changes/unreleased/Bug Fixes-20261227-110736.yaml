@@ -1,0 +1,3 @@
+kind: Bug Fixes
+body: Keep the highest token cost across streamed blocks when estimating Claude API-key usage from session files
+time: 2026-12-27T11:07:36.515021-06:00

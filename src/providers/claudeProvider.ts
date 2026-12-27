@@ -298,7 +298,7 @@ export class ClaudeProvider {
 		let sawUsage = false;
 
 		// Shared by all files: a resumed session repeats earlier messages in its own.
-		const seen = new Set<string>();
+		const seen = new Map<string, { cost: number; inFiveHour: boolean }>();
 
 		for (const file of files) {
 			// A week of sessions can be a lot of data; let other work run in between.
@@ -453,15 +453,17 @@ function modifiedSince(file: string, since: Date): boolean {
 
 /**
  * Sums the estimated cost of the responses in a session file. Claude Code writes
- * one line per content block, each with the usage of the whole response, so
- * responses already in `seen` are skipped (and new ones added to it).
+ * one line per content block as a response streams, so earlier blocks can have
+ * partial or zero output tokens while later blocks carry the final totals.
+ * Keeping the highest cost per response ID handles both multi-block streaming
+ * and resumed sessions repeated across files.
  */
 export function estimateClaudeUsageFromJsonl(
 	raw: string,
 	fiveHourStart: Date,
 	oneWeekStart: Date,
 	end: Date,
-	seen = new Set<string>(),
+	seen = new Map<string, { cost: number; inFiveHour: boolean }>(),
 ): { fiveHour: number; oneWeek: number; sawUsage: boolean } {
 	const lines = raw.split("\n").filter(Boolean);
 
@@ -488,22 +490,39 @@ export function estimateClaudeUsageFromJsonl(
 			continue;
 		}
 
-		if (event.message.id) {
-			const id = `${event.message.id}:${event.requestId ?? ""}`;
-
-			if (seen.has(id)) continue;
-
-			seen.add(id);
-		}
-
 		const cost = estimateClaudeCost(event.message.usage, event.message.model);
 
 		if (cost <= 0) continue;
 
+		const inFiveHour = ts >= fiveHourStart;
+
+		if (event.message.id) {
+			const id = `${event.message.id}:${event.requestId ?? ""}`;
+			const previous = seen.get(id);
+
+			if (previous) {
+				if (cost <= previous.cost) continue;
+
+				const delta = cost - previous.cost;
+
+				sawUsage = true;
+				oneWeek += delta;
+
+				if (inFiveHour) {
+					fiveHour += previous.inFiveHour ? delta : cost;
+				}
+
+				seen.set(id, { cost, inFiveHour: previous.inFiveHour || inFiveHour });
+				continue;
+			}
+
+			seen.set(id, { cost, inFiveHour });
+		}
+
 		sawUsage = true;
 		oneWeek += cost;
 
-		if (ts >= fiveHourStart) {
+		if (inFiveHour) {
 			fiveHour += cost;
 		}
 	}

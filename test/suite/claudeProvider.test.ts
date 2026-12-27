@@ -47,6 +47,7 @@ suite("ClaudeProvider", () => {
 		existsSyncStub = stubForSource(fs, "existsSync");
 		readdirSyncStub = stubForSource(fs, "readdirSync");
 		writeFileSyncStub = stubForSource(fs, "writeFileSync");
+		stubForSource(fs, "mkdirSync");
 		fetchStub = stubForSource(global, "fetch" as keyof typeof global);
 		refreshStub = sinon.stub(refresher, "refreshClaudeToken").resolves(false);
 		findCliStub = sinon.stub(refresher, "findClaudeCli").returns("/fake/claude");
@@ -564,18 +565,40 @@ suite("estimateClaudeUsageFromJsonl", () => {
 	test("counts a response once, though it has one line per content block and may be in several files", () => {
 		const end = new Date("2026-02-22T12:00:00.000Z");
 		const start = new Date("2026-02-15T12:00:00.000Z");
-		const line = (id: string) => JSON.stringify({
+		const line = (id: string, outputTokens = 0) => JSON.stringify({
 			timestamp: "2026-02-22T11:00:00.000Z",
 			requestId: `req_${id}`,
-			message: { id: `msg_${id}`, role: "assistant", usage: { input_tokens: 1_000_000 } },
+			message: { id: `msg_${id}`, role: "assistant", usage: { input_tokens: 1_000_000, output_tokens: outputTokens } },
 		});
-		const seen = new Set<string>();
+		const seen = new Map<string, { cost: number; inFiveHour: boolean }>();
 
 		const first = estimateClaudeUsageFromJsonl([line("a"), line("a"), line("b")].join("\n"), start, start, end, seen);
 		const resumed = estimateClaudeUsageFromJsonl(line("a"), start, start, end, seen);
 
 		assert.ok(Math.abs(first.oneWeek - 6) < 0.0001);
 		assert.strictEqual(resumed.oneWeek, 0);
+	});
+
+	test("keeps the highest token total across streamed blocks for the same response ID", () => {
+		const end = new Date("2026-02-22T12:00:00.000Z");
+		const start = new Date("2026-02-22T07:00:00.000Z");
+		const block = (inputTokens: number, outputTokens: number) => JSON.stringify({
+			timestamp: "2026-02-22T11:00:00.000Z",
+			requestId: "req_stream",
+			message: {
+				id: "msg_stream",
+				role: "assistant",
+				usage: { input_tokens: inputTokens, output_tokens: outputTokens },
+			},
+		});
+
+		// Block 1: zero cost; Block 2: partial output; Block 3: final output (100k in = $0.30, 20k out = $0.30)
+		const raw = [block(0, 0), block(100_000, 100), block(100_000, 20_000)].join("\n");
+		const result = estimateClaudeUsageFromJsonl(raw, start, start, end);
+
+		assert.strictEqual(result.sawUsage, true);
+		assert.ok(Math.abs(result.fiveHour - 0.6) < 0.0001, `expected 0.6, got ${result.fiveHour}`);
+		assert.ok(Math.abs(result.oneWeek - 0.6) < 0.0001, `expected 0.6, got ${result.oneWeek}`);
 	});
 
 	test("returns sawUsage=false when no valid assistant usage exists", () => {
