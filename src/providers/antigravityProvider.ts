@@ -2,9 +2,10 @@
  * Retrieves the Gemini usage of the `google.google-antigravity` extension by
  * asking its own `agy` CLI (see antigravityUsage.ts).
  *
- * Off unless the user turns on `ai-limits.antigravity.enabled`: Google's terms
- * allow headless use of the CLI, but its support has discouraged running it
- * from other applications on consumer plans.
+ * On whenever that extension is installed, like the other providers. Users can
+ * opt out with `ai-limits.antigravity.enabled`: Google's terms allow headless
+ * use of the CLI, but its support has discouraged running it from other
+ * applications on consumer plans.
  */
 
 import * as vscode from "vscode";
@@ -21,7 +22,7 @@ const CACHE_KEY = tokenKey("antigravity");
 
 export class AntigravityProvider {
 	isEnabled(): boolean {
-		return vscode.workspace.getConfiguration().get<boolean>(ANTIGRAVITY_SETTING, false);
+		return vscode.workspace.getConfiguration().get<boolean>(ANTIGRAVITY_SETTING, true);
 	}
 
 	async getStatus(): Promise<ProviderStatus> {
@@ -38,8 +39,9 @@ export class AntigravityProvider {
 		try {
 			const cliPath = findAgyCli();
 
+			// Antigravity downloads its CLI when it is first opened, so nobody has signed in yet.
 			if (!cliPath) {
-				throw new Error("The Antigravity CLI (agy) was not found. Open Antigravity once to install it.");
+				return { available: true, authenticated: false, budget: null, error: null };
 			}
 
 			const budget = await readAntigravityUsage(cliPath);

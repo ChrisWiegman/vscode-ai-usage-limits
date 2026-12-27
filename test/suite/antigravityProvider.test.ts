@@ -39,9 +39,9 @@ suite("AntigravityProvider", () => {
 		sinon.restore();
 	});
 
-	test("is turned off by default", () => {
+	test("is turned on by default", () => {
 		enabled.restore();
-		assert.strictEqual(provider.isEnabled(), false);
+		assert.strictEqual(provider.isEnabled(), true);
 	});
 
 	test("does not run the CLI when turned off or without the extension", async () => {
@@ -75,8 +75,14 @@ suite("AntigravityProvider", () => {
 		const failed = await provider.getStatus();
 		assert.strictEqual(failed.authenticated, true);
 		assert.strictEqual(failed.error, "no network");
+	});
 
+	test("asks to log in when Antigravity has not installed its CLI yet", async () => {
 		findCli.returns(undefined);
-		assert.match((await provider.getStatus()).error!, /Open Antigravity once/);
+		assert.deepStrictEqual(
+			await provider.getStatus(),
+			{ available: true, authenticated: false, budget: null, error: null },
+		);
+		assert.strictEqual(readUsage.callCount, 0);
 	});
 });

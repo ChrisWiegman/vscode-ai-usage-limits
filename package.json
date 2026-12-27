@@ -60,9 +60,9 @@
       "properties": {
         "ai-limits.antigravity.enabled": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "scope": "application",
-          "markdownDescription": "Show the Gemini usage of the [Google Antigravity](https://marketplace.visualstudio.com/items?itemName=Google.google-antigravity) extension, by running its own `agy usage` command every 5 minutes. Google's terms allow headless use of `agy`, but its support has said that running it from other applications is not supported on consumer plans. Google can suspend Antigravity access when it finds that its terms are violated, so turn this on at your own discretion."
+          "markdownDescription": "Show the Gemini usage of the [Google Antigravity](https://marketplace.visualstudio.com/items?itemName=Google.google-antigravity) extension when it is installed, by running its own `agy usage` command every 5 minutes. Google's terms allow headless use of `agy`, but its support has said that running it from other applications is not supported on consumer plans. Google can suspend Antigravity access when it finds that its terms are violated, so turn this off if you do not want to take that risk."
         }
       }
     }

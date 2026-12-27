@@ -1,12 +1,12 @@
 # AI Limits
 
-A VS Code extension that shows your **Claude**, **Codex** and (optionally) **Gemini** usage in the status bar using the logins already managed by their companion tools.
+A VS Code extension that shows your **Claude**, **Codex** and **Gemini** usage in the status bar using the logins already managed by their companion tools.
 
 ## Features
 
 - **Claude budget** – powered by the [Claude Code](https://marketplace.visualstudio.com/items?itemName=anthropic.claude-code) extension login
 - **Codex budget** – powered by the [ChatGPT](https://marketplace.visualstudio.com/items?itemName=openai.chatgpt) extension login
-- **Gemini budget** – powered by the [Google Antigravity](https://marketplace.visualstudio.com/items?itemName=Google.google-antigravity) extension login. Off by default, see [Gemini](#gemini)
+- **Gemini budget** – powered by the [Google Antigravity](https://marketplace.visualstudio.com/items?itemName=Google.google-antigravity) extension login. Can be turned off, see [Gemini](#gemini)
 - **Quick jump to account settings** – click the status bar item to open the service's usage page (with several services shown, you choose which one)
 - **Manual refresh** – run `AI Limits: Refresh Now` from the Command Palette to clear the cache and fetch immediately
 - Shows **last 5 hours** and **last 7 days** in the status bar
@@ -25,7 +25,7 @@ Install at least one of the companion extensions and sign in:
 |-----------|---------------|---------|
 | Claude Code | `anthropic.claude-code` | Provides Anthropic authentication |
 | ChatGPT | `openai.chatgpt` | Provides OpenAI authentication |
-| Google Antigravity | `google.google-antigravity` | Provides Gemini usage, when [turned on](#gemini) |
+| Google Antigravity | `google.google-antigravity` | Provides Gemini usage, unless [turned off](#gemini) |
 
 **AI Limits** only shows a status bar item for companion extensions that are installed.
 If an installed companion extension is not authenticated, the item stays visible and shows `Please log in`.
@@ -33,18 +33,20 @@ If no companion extension is installed, the extension activates silently with no
 
 ## Gemini
 
-Gemini usage comes from Google Antigravity, which replaced Gemini Code Assist for individual accounts in June 2026. To show it, install the Antigravity extension, sign in, and turn on this setting:
+Gemini usage comes from Google Antigravity, which replaced Gemini Code Assist for individual accounts in June 2026. It is shown automatically when the Antigravity extension is installed. Until you have opened Antigravity and signed in, it shows `Please log in`.
+
+To turn it off, use this setting:
 
 ```json
-"ai-limits.antigravity.enabled": true
+"ai-limits.antigravity.enabled": false
 ```
 
-It is off by default because Google's position is not entirely clear:
+You may want to turn it off because Google's position is not entirely clear:
 
 - The [Antigravity terms](https://antigravity.google/terms) allow "using the Antigravity CLI in headless mode", which is what this extension does. They forbid using Antigravity's credentials in other software, which this extension does not do: it never reads them.
 - A [reply on Google's developer forum](https://discuss.ai.google.dev/t/is-read-only-usage-quota-checking-allowed-for-third-party-apps-cli-usage-vs-oauth-token/203779) says that wrapping `agy -p` in third-party applications is not supported on consumer plans.
 
-Google can suspend Antigravity access when its terms are violated, so turn this on at your own discretion.
+Google can suspend Antigravity access when its terms are violated, so leave this on at your own discretion.
 
 Only the limits of the Gemini models are shown, not those that Antigravity has for Claude and GPT models.
 
@@ -74,7 +76,7 @@ Clicking the status bar item opens the usage/settings page in your browser (for 
 
 ## How It Works
 
-1. On startup the extension checks which of `anthropic.claude-code`, `openai.chatgpt` and, if turned on, `google.google-antigravity` are installed.
+1. On startup the extension checks which of `anthropic.claude-code`, `openai.chatgpt` and, unless turned off, `google.google-antigravity` are installed.
 2. For each installed extension it reads credentials from the same on-disk or keychain locations that extension uses:
    - **Claude Code**: reads the macOS Keychain entry for service `"Claude Code-credentials"` (account = `$USER`), or the separate entry that Claude Code keeps per directory when `$CLAUDE_CONFIG_DIR` is set. Falls back to `~/.claude/.credentials.json` (or `$CLAUDE_CONFIG_DIR/.credentials.json`) on non-macOS systems or if the keychain is unavailable.
    - **Codex / ChatGPT**: reads `~/.codex/auth.json` (or `$CODEX_HOME/auth.json`). Credentials that Codex keeps in the system keyring instead are not supported.
@@ -86,7 +88,7 @@ Clicking the status bar item opens the usage/settings page in your browser (for 
    - **Codex ChatGPT OAuth auth**: asks Codex itself: the `codex` CLI (the one bundled with the ChatGPT extension, or else an installed one) is started as an app server, asked for `account/rateLimits/read` (no model request) and stopped. If that fails, the extension searches `~/.codex/sessions/` recursively for the most recently modified `.jsonl` file that has a `rate_limits` snapshot and uses its `300` minute and `10080` minute windows. Windows of other lengths are not shown
    - **Antigravity**: runs its own `agy usage --json` command (no model request). The CLI is the one that the extension downloads to `~/.gemini/bin`, or else an installed one. This needs `agy` 1.5.22 or later
 4. The status bar renders one of five compact states per provider (checked in this order):
-   - `Please log in` when the companion extension is installed but no usable credentials are found
+   - `Please log in` when the companion extension is installed but no usable credentials are found (for Gemini, when Antigravity reports that nobody is signed in, or has not installed its CLI yet)
    - `error` when credentials were found but the data fetch failed and there is no recent usage to show instead
    - `...` while data is being loaded
    - `No usage yet` when both usage windows are currently empty or unavailable and there is no monthly spend to show
@@ -177,7 +179,7 @@ src/
   claudeTokenRefresher.ts  Renews an expired Claude Code token through the `claude` CLI
   sharedCache.ts        File cache shared by all windows, keyed by token hash
   providers/
-    antigravityProvider.ts  Shows the Gemini limits when turned on
+    antigravityProvider.ts  Shows the Gemini limits unless turned off
     claudeProvider.ts   Reads Claude credentials, then uses API and local fallbacks
     openaiProvider.ts   Reads Codex credentials, then uses API or session snapshots
 test/

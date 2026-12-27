@@ -56,8 +56,13 @@ suite("extension activation", () => {
 			error: null,
 		};
 
-		geminiStatus = { available: false, authenticated: false, budget: null, error: null };
-		geminiEnabled = false;
+		geminiStatus = {
+			available: true,
+			authenticated: true,
+			budget: { fiveHour: { used: 5, limit: 100, unit: "percent" }, oneWeek: null },
+			error: null,
+		};
+		geminiEnabled = true;
 
 		sandbox.stub(vscode.window, "createOutputChannel").callsFake(() => output as unknown as vscode.LogOutputChannel);
 		sandbox.stub(vscode.window, "createStatusBarItem").returns(new FakeStatusBarItem() as unknown as vscode.StatusBarItem);
@@ -218,7 +223,9 @@ suite("extension activation", () => {
 		assert.strictEqual(getOpenAIStatusStub.callCount, 1, "no retry when both extensions were found");
 	});
 
-	test("retries at startup for a missing Antigravity extension only when Gemini is turned on", async () => {
+	test("retries at startup for a missing Antigravity extension unless Gemini is turned off", async () => {
+		geminiEnabled = false;
+		geminiStatus = { available: false, authenticated: false, budget: null, error: null };
 		await extensionModule.activate(fakeContext());
 		await fakeClock.tickAsync(10_000);
 		assert.strictEqual(getGeminiStatusStub.callCount, 1);
@@ -230,7 +237,17 @@ suite("extension activation", () => {
 		assert.strictEqual(getGeminiStatusStub.callCount, 3);
 	});
 
-	test("shows Gemini as soon as its setting is turned on", async () => {
+	test("shows Gemini on activation, like the other providers", async () => {
+		await extensionModule.activate(fakeContext());
+
+		// call 1 = loading state shown immediately; call 2 = after refresh completes
+		assert.strictEqual(updateGeminiStub.callCount, 2);
+		assert.deepStrictEqual(updateGeminiStub.lastCall.args[0], geminiStatus);
+	});
+
+	test("shows Gemini as soon as its setting is turned back on", async () => {
+		geminiEnabled = false;
+		geminiStatus = { available: false, authenticated: false, budget: null, error: null };
 		await extensionModule.activate(fakeContext());
 
 		await onDidChangeConfigurationFn!({ affectsConfiguration: () => false });
@@ -257,7 +274,7 @@ suite("extension activation", () => {
 		assert.strictEqual(execute.firstCall.firstArg, "ai-limits.openGeminiSettings");
 	});
 
-	test("refreshes on auth-session changes, but not extension changes, once both companions are present", async () => {
+	test("refreshes on auth-session changes, but not extension changes, once all companions are present", async () => {
 		await extensionModule.activate(fakeContext());
 
 		onDidChangeFn!();
@@ -300,6 +317,17 @@ suite("extension activation", () => {
 		onDidChangeWindowStateFn!({ focused: true });
 		await fakeClock.tickAsync(5_000);
 		assert.strictEqual(getOpenAIStatusStub.callCount, 2, "signed in now");
+	});
+
+	test("checks for an Antigravity sign-in when the window gets focus", async () => {
+		geminiStatus = { available: true, authenticated: false, budget: null, error: null };
+		await extensionModule.activate(fakeContext());
+
+		geminiStatus = claudeStatus;
+		onDidChangeWindowStateFn!({ focused: true });
+		await fakeClock.tickAsync(5_000);
+		assert.strictEqual(getGeminiStatusStub.callCount, 2);
+		assert.deepStrictEqual(updateGeminiStub.lastCall.args[0], claudeStatus);
 	});
 
 	test("catches up on focus after the computer slept, and polls 5 minutes after that", async () => {
