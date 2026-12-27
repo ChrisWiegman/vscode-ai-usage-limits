@@ -1,0 +1,3 @@
+kind: Chores
+body: Replace deprecated `@stylistic/object-curly-spacing` and `@stylistic/array-bracket-spacing` ESLint rules with `@stylistic/list-style`
+time: 2026-12-27T11:19:46.581285-06:00
