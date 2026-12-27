@@ -49,6 +49,7 @@ suite("ClaudeProvider", () => {
 		existsSyncStub = stubForSource(fs, "existsSync");
 		readdirSyncStub = stubForSource(fs, "readdirSync");
 		writeFileSyncStub = stubForSource(fs, "writeFileSync");
+		stubForSource(fs, "renameSync");
 		stubForSource(fs, "mkdirSync");
 		fetchStub = stubForSource(global, "fetch" as keyof typeof global);
 		refreshStub = sinon.stub(refresher, "refreshClaudeToken").resolves(false);

@@ -25,6 +25,7 @@ suite("AntigravityProvider", () => {
 		findCli = sinon.stub(antigravity, "findAgyCli").returns("/fake/agy");
 		readUsage = sinon.stub(antigravity, "readAntigravityUsage").resolves(BUDGET);
 		stubForSource(fs, "mkdirSync");
+		stubForSource(fs, "renameSync");
 		stubForSource(fs, "readFileSync").callsFake(() => {
 			if (cacheFile === undefined) throw new Error("ENOENT");
 			return cacheFile;

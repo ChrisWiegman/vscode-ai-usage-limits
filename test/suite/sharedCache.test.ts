@@ -7,12 +7,14 @@ import { readCache, writeCache, writeRateLimitBackoff, getRateLimitBackoff, clea
 suite("sharedCache", () => {
 	let readFileSyncStub: sinon.SinonStub;
 	let writeFileSyncStub: sinon.SinonStub;
+	let renameSyncStub: sinon.SinonStub;
 	let mkdirSyncStub: sinon.SinonStub;
 	let unlinkSyncStub: sinon.SinonStub;
 
 	setup(() => {
 		readFileSyncStub = stubForSource(fs, "readFileSync");
 		writeFileSyncStub = stubForSource(fs, "writeFileSync");
+		renameSyncStub = stubForSource(fs, "renameSync");
 		mkdirSyncStub = stubForSource(fs, "mkdirSync");
 		unlinkSyncStub = stubForSource(fs, "unlinkSync");
 	});
@@ -168,18 +170,31 @@ suite("sharedCache", () => {
 	// writeCache
 	// -------------------------------------------------------------------------
 
-	test("writes a cache entry with the correct key and fetchedAt", () => {
+	test("writes a cache entry atomically with restricted permissions and renames to CACHE_PATH", () => {
 		readFileSyncStub.throws(new Error("ENOENT")); // no existing cache
 
 		writeCache("mykey", { fiveHour: { used: 50, limit: 100, unit: "percent" }, oneWeek: null });
 
 		assert.ok(mkdirSyncStub.calledOnce);
+		assert.deepStrictEqual(mkdirSyncStub.firstCall.args[1], { recursive: true, mode: 0o700 });
 		assert.ok(writeFileSyncStub.calledOnce);
-		const [writtenPath, writtenContent] = writeFileSyncStub.firstCall.args as [string, string];
-		assert.strictEqual(writtenPath, CACHE_PATH);
+		assert.ok(renameSyncStub.calledOnce);
+		const [tmpPath, writtenContent, writeOpts] = writeFileSyncStub.firstCall.args as [string, string, { encoding: string; mode: number }];
+		assert.ok(tmpPath.startsWith(`${CACHE_PATH}.`) && tmpPath.endsWith(".tmp"), tmpPath);
+		assert.deepStrictEqual(writeOpts, { encoding: "utf8", mode: 0o600 });
+		assert.deepStrictEqual(renameSyncStub.firstCall.args, [tmpPath, CACHE_PATH]);
 		const parsed = JSON.parse(writtenContent) as Record<string, { fetchedAt: string; budget: unknown }>;
 		assert.ok("mykey" in parsed);
 		assert.ok(typeof parsed["mykey"].fetchedAt === "string");
+	});
+
+	test("cleans up the temporary file if atomic rename fails", () => {
+		readFileSyncStub.throws(new Error("ENOENT"));
+		renameSyncStub.throws(new Error("EXDEV"));
+
+		assert.doesNotThrow(() => writeCache("mykey", { fiveHour: null, oneWeek: null }));
+		const [tmpPath] = writeFileSyncStub.firstCall.args as [string];
+		assert.ok(unlinkSyncStub.calledOnceWithExactly(tmpPath));
 	});
 
 	test("merges with existing cache entries", () => {
@@ -240,12 +255,13 @@ suite("sharedCache", () => {
 		}
 	});
 
-	test("drops outdated entries on write, but keeps an active backoff", () => {
+	test("drops outdated and future-dated entries on write, but keeps an active backoff", () => {
 		const old = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
 		const future = new Date(Date.now() + 60_000).toISOString();
 		const budget = { fiveHour: null, oneWeek: null };
 		readFileSyncStub.returns(JSON.stringify({
 			outdated: { fetchedAt: old, budget },
+			futureDated: { fetchedAt: future, budget },
 			limited: { fetchedAt: old, budget, backoffUntil: future },
 		}));
 

@@ -177,6 +177,8 @@ function readCacheFile(): CacheFile {
 
 /** Replaces one entry and drops outdated ones. Failures are swallowed. */
 function updateEntry(key: string, update: (existing: CacheEntry | undefined)=> CacheEntry): void {
+	let tmpPath: string | undefined;
+
 	try {
 		let file: CacheFile = {};
 
@@ -189,19 +191,29 @@ function updateEntry(key: string, update: (existing: CacheEntry | undefined)=> C
 		const kept = Object.entries(file).filter(([, entry]) => isWorthKeeping(entry));
 		const next: CacheFile = { ...Object.fromEntries(kept), [key]: update(file[key]) };
 
-		fs.mkdirSync(path.dirname(CACHE_PATH), { recursive: true });
-		fs.writeFileSync(CACHE_PATH, JSON.stringify(next), "utf8");
+		fs.mkdirSync(path.dirname(CACHE_PATH), { recursive: true, mode: 0o700 });
+		tmpPath = `${CACHE_PATH}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+		fs.writeFileSync(tmpPath, JSON.stringify(next), { encoding: "utf8", mode: 0o600 });
+		fs.renameSync(tmpPath, CACHE_PATH);
+		tmpPath = undefined;
 	} catch {
+		if (tmpPath) {
+			try {
+				fs.unlinkSync(tmpPath);
+			} catch {
+				// Temp cleanup failure is non-fatal.
+			}
+		}
 		// Cache write failure is non-fatal.
 	}
 }
 
 function isWorthKeeping(entry: CacheEntry): boolean {
 	const now = Date.now();
-	const fetchedAt = new Date(entry?.fetchedAt ?? NaN).getTime();
+	const age = now - new Date(entry?.fetchedAt ?? NaN).getTime();
 	const backoffUntil = new Date(entry?.backoffUntil ?? NaN).getTime();
 
-	return now - fetchedAt < ENTRY_MAX_AGE_MS || backoffUntil > now;
+	return (age >= 0 && age < ENTRY_MAX_AGE_MS) || backoffUntil > now;
 }
 
 // ---------------------------------------------------------------------------

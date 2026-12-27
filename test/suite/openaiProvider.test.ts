@@ -29,6 +29,7 @@ suite("OpenAIProvider", () => {
 		getExtensionStub = sinon.stub(vscode.extensions, "getExtension");
 		readFileSyncStub = stubForSource(fs, "readFileSync");
 		writeFileSyncStub = stubForSource(fs, "writeFileSync");
+		stubForSource(fs, "renameSync");
 		mkdirSyncStub = stubForSource(fs, "mkdirSync");
 		fetchStub = stubForSource(global, "fetch" as keyof typeof global);
 	});
