@@ -59,7 +59,7 @@ Clicking the status bar item opens the usage/settings page in your browser, or t
    - **Claude API key auth**: `GET https://api.anthropic.com/v1/usage` with `start_time` / `end_time`. This endpoint currently answers 404, so the local estimate described under [Claude Fallback Behavior](#claude-fallback-behavior) is used
    - **Claude OAuth auth**: `GET https://api.anthropic.com/api/oauth/usage` for 5-hour and 7-day utilization percentages. If the stored OAuth token has expired (its `expiresAt`), it is renewed first by Claude Code itself: the `claude` CLI is started in stream-json mode, asked to `initialize` (which loads and refreshes its stored credentials, without any model request) and stopped. The expired token is never sent; if it cannot be renewed the status shows that the sign-in expired.
    - **OpenAI API key auth**: `GET https://api.openai.com/v1/usage?date=YYYY-MM-DD` plus `GET /v1/dashboard/billing/subscription`
-   - **Codex ChatGPT OAuth auth**: searches `~/.codex/sessions/` recursively for the most recently modified `.jsonl` file that has a `rate_limits` snapshot and uses its `300` minute and `10080` minute windows. Windows of other lengths are not shown
+   - **Codex ChatGPT OAuth auth**: asks Codex itself: the `codex` CLI (the one bundled with the ChatGPT extension, or else an installed one) is started as an app server, asked for `account/rateLimits/read` (no model request) and stopped. If that fails, the extension searches `~/.codex/sessions/` recursively for the most recently modified `.jsonl` file that has a `rate_limits` snapshot and uses its `300` minute and `10080` minute windows. Windows of other lengths are not shown
 4. The status bar renders one of five compact states per provider (checked in this order):
    - `Please log in` when the companion extension is installed but no usable credentials are found
    - `error` when credentials were found but the data fetch failed and there is no recent usage to show instead
@@ -87,7 +87,7 @@ OpenAI's usage endpoint returns data aggregated by UTC calendar day. The 5-hour 
 
 When authenticated through Claude OAuth or ChatGPT/Codex OAuth, the extension shows **percentage utilization** for the 5-hour and 7-day windows instead of USD spend.
 
-For Codex, those percentages come from the latest local rollout snapshot. A snapshot is ignored once its window has reset (or, when the reset time is unknown, once it is older than half the window), so the UI may show `No usage yet` rather than a misleading old value.
+For Codex, those percentages are the account's current ones. Only when Codex cannot be asked do they come from the latest local rollout snapshot, which does not include usage on other devices. A snapshot is ignored once its window has reset (or, when the reset time is unknown, once it is older than half the window), so the UI may show `No usage yet` rather than a misleading old value.
 
 ### Trusted-Domain Prompts
 
@@ -143,6 +143,7 @@ src/
   statusBarManager.ts   Creates and updates the status bar item
   fetchWithRetry.ts     Fetch wrapper with retry/back-off logic
   claudePaths.ts        Locates Claude Code's configuration directory
+  codexRateLimits.ts    Reads the current limits through the `codex` CLI
   claudePricing.ts      Anthropic list prices and cost estimation
   claudeTokenRefresher.ts  Renews an expired Claude Code token through the `claude` CLI
   sharedCache.ts        File cache shared by all windows, keyed by token hash
@@ -155,6 +156,7 @@ test/
     index.ts            Mocha suite loader
     extension.test.ts
     claudePricing.test.ts
+    codexRateLimits.test.ts
     claudeProvider.test.ts
     claudeTokenRefresher.test.ts
     fetchWithRetry.test.ts

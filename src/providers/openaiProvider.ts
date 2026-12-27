@@ -9,8 +9,9 @@
  *   `~/.codex/auth.json` (or `$CODEX_HOME/auth.json`)
  *
  * The JSON file contains an `OPENAI_API_KEY` field, which is used directly with
- * OpenAI's API, or the `tokens` of a ChatGPT sign-in, for which the rate limits
- * Codex records in its session files are used.
+ * OpenAI's API, or the `tokens` of a ChatGPT sign-in, for which Codex
+ * itself is asked for the rate limits (see codexRateLimits.ts), with those it
+ * records in its session files as a fallback.
  *
  * NOTE: OpenAI's /v1/usage endpoint is a legacy dashboard endpoint that
  * returns data aggregated by UTC calendar day, so the 5-hour figure is
@@ -21,6 +22,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
+import { CodexAppServerWindow, findCodexCli, readCodexRateLimits } from "../codexRateLimits";
 import { RateLimitError, fetchWithRetry } from "../fetchWithRetry";
 import { getRateLimitBackoff, readCache, tokenKey, writeCache, writeRateLimitBackoff } from "../sharedCache";
 import { BudgetInfo, ProviderStatus, UsagePeriod } from "../types";
@@ -85,7 +87,9 @@ interface OpenAISubscriptionResponse {
 
 export class OpenAIProvider {
 	async getStatus(): Promise<ProviderStatus> {
-		if (!vscode.extensions.getExtension(EXTENSION_ID)) {
+		const extension = vscode.extensions.getExtension(EXTENSION_ID);
+
+		if (!extension) {
 			return notAvailable();
 		}
 
@@ -96,7 +100,7 @@ export class OpenAIProvider {
 		}
 
 		try {
-			const budget = await this.fetchBudget(token);
+			const budget = await this.fetchBudget(token, findCodexCli(extension.extensionPath));
 
 			return { available: true, authenticated: true, budget, error: null };
 		} catch (err) {
@@ -132,7 +136,8 @@ export class OpenAIProvider {
 		return undefined;
 	}
 
-	async fetchBudget(accessToken: string): Promise<BudgetInfo> {
+	/** `cliPath` is the `codex` CLI to ask for the limits of a ChatGPT sign-in, if there is one. */
+	async fetchBudget(accessToken: string, cliPath?: string): Promise<BudgetInfo> {
 		const key = tokenKey(accessToken);
 
 		const backoffUntil = getRateLimitBackoff(key);
@@ -148,7 +153,7 @@ export class OpenAIProvider {
 		}
 
 		try {
-			const budget = await this.fetchFreshBudget(accessToken);
+			const budget = await this.fetchFreshBudget(accessToken, cliPath);
 
 			writeCache(key, budget);
 
@@ -164,15 +169,11 @@ export class OpenAIProvider {
 		}
 	}
 
-	private async fetchFreshBudget(accessToken: string): Promise<BudgetInfo> {
+	private async fetchFreshBudget(accessToken: string, cliPath: string | undefined): Promise<BudgetInfo> {
 		// JWT tokens (Codex OAuth auth_mode) are not valid OpenAI Platform API
-		// keys. Use locally cached rate-limit windows as a fallback.
+		// keys. Codex itself knows the limits that go with them.
 		if (isJwt(accessToken)) {
-			// No rollout file (or no usable snapshot in it) means Codex has not
-			// recorded any usage yet. Report 0% rather than null so the status
-			// bar shows "5h: 0% 7d: 0%" the same way Claude does when its usage
-			// API reports a freshly-reset, unused window.
-			return this.readBudgetFromCodexSessions() ?? zeroPercentBudget();
+			return this.fetchChatGptBudget(cliPath);
 		}
 
 		const now = new Date();
@@ -196,6 +197,31 @@ export class OpenAIProvider {
 			fiveHour: { used: costSince(fiveHoursAgo), limit: subscription?.softLimit ?? null, unit: "usd" },
 			oneWeek: { used: costSince(oneWeekAgo), limit: subscription?.hardLimit ?? null, unit: "usd" },
 		};
+	}
+
+	private async fetchChatGptBudget(cliPath: string | undefined): Promise<BudgetInfo> {
+		let failure: unknown;
+
+		if (cliPath) {
+			try {
+				const limits = await readCodexRateLimits(cliPath);
+
+				return toBudget([limits.primary, limits.secondary].map(fromAppServer), new Date());
+			} catch (err) {
+				failure = err;
+			}
+		}
+
+		const recorded = this.readBudgetFromCodexSessions();
+
+		if (recorded && (recorded.fiveHour || recorded.oneWeek)) return recorded;
+
+		if (failure) throw failure;
+
+		// Without a CLI to ask, no recorded limits means Codex has not been used
+		// here yet. Report 0% rather than null so the status bar shows
+		// "5h: 0% 7d: 0%" the same way Claude does for unused windows.
+		return recorded ?? zeroPercentBudget();
 	}
 
 	private readBudgetFromCodexSessions(): BudgetInfo | null {
@@ -420,20 +446,11 @@ export function parseCodexRateLimitsFromRollout(raw: string, fallbackTimestamp?:
 
 			if (!snapshot) continue;
 
-			const windows = [snapshot.primary, snapshot.secondary]
-				.filter((window): window is CodexRateLimitWindow => Boolean(window))
-				.filter((window) => typeof window.window_minutes === "number");
+			const windows = [snapshot.primary, snapshot.secondary];
 
-			if (windows.length === 0) continue;
+			if (!windows.some((window) => typeof window?.window_minutes === "number")) continue;
 
-			const fiveHourWindow = pickRateLimitWindow(windows, 300);
-			const oneWeekWindow = pickRateLimitWindow(windows, 10080);
-			const snapshotTimestamp = parseEventTimestamp(event.timestamp) ?? fallbackTimestamp;
-
-			const budget: BudgetInfo = {
-				fiveHour: toPercentPeriod(fiveHourWindow, snapshotTimestamp),
-				oneWeek: toPercentPeriod(oneWeekWindow, snapshotTimestamp),
-			};
+			const budget = toBudget(windows, parseEventTimestamp(event.timestamp) ?? fallbackTimestamp);
 
 			if (!snapshot.limit_id || snapshot.limit_id === "codex") return budget;
 
@@ -444,6 +461,21 @@ export function parseCodexRateLimitsFromRollout(raw: string, fallbackTimestamp?:
 	}
 
 	return otherLimit;
+}
+
+function fromAppServer(window: CodexAppServerWindow | null | undefined): CodexRateLimitWindow | null {
+	return window
+		? { used_percent: window.usedPercent, window_minutes: window.windowDurationMins, resets_at: window.resetsAt }
+		: null;
+}
+
+function toBudget(windows: Array<CodexRateLimitWindow | null | undefined>, takenAt?: Date): BudgetInfo {
+	const present = windows.filter((window): window is CodexRateLimitWindow => Boolean(window));
+
+	return {
+		fiveHour: toPercentPeriod(pickRateLimitWindow(present, 300), takenAt),
+		oneWeek: toPercentPeriod(pickRateLimitWindow(present, 10080), takenAt),
+	};
 }
 
 /**

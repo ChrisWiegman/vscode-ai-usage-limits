@@ -3,6 +3,7 @@ import * as vscode from "vscode";
 import * as sinon from "sinon";
 import { stubForSource } from "./stubs";
 import fs = require("fs");
+import codex = require("../../src/codexRateLimits");
 import {
 	OpenAIProvider,
 	collectDays,
@@ -135,6 +136,40 @@ suite("OpenAIProvider", () => {
 			tokens: { access_token: "eyJ.chatgpt" },
 		}));
 		assert.strictEqual(provider.resolveToken(), "eyJ.chatgpt");
+	});
+
+	test("asks Codex for the limits of a ChatGPT sign-in", async () => {
+		getExtensionStub.withArgs(EXTENSION_ID).returns({ ...fakeExtension(), extensionPath: "/ext" });
+		readFileSyncStub.returns(JSON.stringify({ auth_mode: "chatgpt", tokens: { access_token: "eyJ.fake.jwt" } }));
+		const findStub = sinon.stub(codex, "findCodexCli").returns("/fake/codex");
+		const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+		sinon.stub(codex, "readCodexRateLimits").withArgs("/fake/codex").resolves({
+			primary: { usedPercent: 21, windowDurationMins: 300, resetsAt },
+			secondary: { usedPercent: 4, windowDurationMins: 10080, resetsAt },
+		});
+
+		const status = await provider.getStatus();
+
+		assert.ok(findStub.calledOnceWithExactly("/ext"));
+		assert.strictEqual(status.error, null);
+		assert.strictEqual(status.budget!.fiveHour!.used, 21);
+		assert.strictEqual(status.budget!.fiveHour!.resetsAt!.getTime(), resetsAt * 1000);
+		assert.strictEqual(status.budget!.oneWeek!.used, 4);
+	});
+
+	test("falls back to recorded limits when Codex cannot tell, or reports the failure", async () => {
+		sinon.stub(codex, "readCodexRateLimits").rejects(new Error("offline"));
+		const existsStub = stubForSource(fs, "existsSync").returns(false);
+
+		await assert.rejects(provider.fetchBudget("eyJ.fake.jwt", "/fake/codex"), /offline/);
+		assert.strictEqual(writeFileSyncStub.callCount, 0, "a failure is not cached");
+
+		existsStub.returns(true);
+		stubForSource(fs, "readdirSync").returns([{ name: "a.jsonl", isDirectory: () => false, isFile: () => true }]);
+		stubForSource(fs, "statSync").returns({ mtimeMs: Date.now() });
+		readFileSyncStub.returns(rollout({ primary: { used_percent: 33, window_minutes: 300 } }));
+
+		assert.strictEqual((await provider.fetchBudget("eyJ.fake.jwt", "/fake/codex")).fiveHour?.used, 33);
 	});
 
 	test("looks past a newer session that has no rate limits yet", async () => {

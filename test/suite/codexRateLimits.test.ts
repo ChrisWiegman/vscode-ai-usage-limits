@@ -1,0 +1,88 @@
+import * as assert from "assert";
+import * as path from "path";
+import * as sinon from "sinon";
+import { EventEmitter, PassThrough } from "stream";
+import { stubForSource } from "./stubs";
+import childProcess = require("child_process");
+import fs = require("fs");
+import { findCodexCli, readCodexRateLimits } from "../../src/codexRateLimits";
+
+type Request = { id?: number; method: string };
+
+/** A stand-in for `codex app-server`: answers each request with `reply`. */
+function fakeAppServer(reply: (request: Request)=> object | null) {
+	const child = Object.assign(new EventEmitter(), {
+		stdin: new PassThrough(),
+		stdout: new PassThrough(),
+		kill: sinon.spy(),
+	});
+	const requests: Request[] = [];
+	child.stdin.on("data", (chunk: Buffer) => {
+		for (const line of chunk.toString().split("\n").filter(Boolean)) {
+			const request = JSON.parse(line) as Request;
+			requests.push(request);
+			const answer = reply(request);
+			if (answer) setImmediate(() => child.stdout.write(JSON.stringify(answer) + "\n"));
+		}
+	});
+	return { child, requests };
+}
+
+suite("codexRateLimits", () => {
+	let spawnStub: sinon.SinonStub;
+
+	setup(() => {
+		spawnStub = stubForSource(childProcess, "spawn");
+	});
+
+	teardown(() => {
+		sinon.restore();
+	});
+
+	test("finds the CLI bundled with the ChatGPT extension first", () => {
+		const seen: string[] = [];
+		stubForSource(fs, "accessSync").callsFake((file: string) => {
+			seen.push(file);
+		});
+
+		const found = findCodexCli("/ext");
+
+		assert.ok(found!.startsWith(path.join("/ext", "bin")), found);
+		assert.strictEqual(seen.length, 1);
+	});
+
+	test("initializes, then reads the general limit and stops the CLI", async () => {
+		const codex = { primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: 1 }, secondary: null };
+		const { child, requests } = fakeAppServer(({ id, method }) => {
+			if (method === "initialize") return { id, result: {} };
+			if (method === "account/rateLimits/read") {
+				return { id, result: { rateLimits: { primary: null }, rateLimitsByLimitId: { codex } } };
+			}
+			return null;
+		});
+		spawnStub.returns(child);
+
+		assert.deepStrictEqual(await readCodexRateLimits("/fake/codex"), codex);
+
+		assert.deepStrictEqual(spawnStub.firstCall.args.slice(0, 2), ["/fake/codex", ["app-server"]]);
+		assert.deepStrictEqual(requests.map((r) => r.method), ["initialize", "initialized", "account/rateLimits/read"]);
+		assert.ok(child.kill.called);
+	});
+
+	test("rejects on an error answer, an early exit or a spawn error", async () => {
+		const refusing = fakeAppServer(({ id }) => ({ id, error: { message: "not signed in" } }));
+		spawnStub.returns(refusing.child);
+		await assert.rejects(readCodexRateLimits("/fake/codex"), /not signed in/);
+		assert.ok(refusing.child.kill.called);
+
+		const exiting = fakeAppServer(() => null);
+		spawnStub.returns(exiting.child);
+		setImmediate(() => exiting.child.emit("exit", 1));
+		await assert.rejects(readCodexRateLimits("/fake/codex"), /stopped unexpectedly/);
+
+		const broken = fakeAppServer(() => null);
+		spawnStub.returns(broken.child);
+		setImmediate(() => broken.child.emit("error", new Error("ENOENT")));
+		await assert.rejects(readCodexRateLimits("/fake/codex"), /ENOENT/);
+	});
+});
