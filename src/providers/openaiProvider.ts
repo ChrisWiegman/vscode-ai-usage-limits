@@ -27,6 +27,9 @@ import { BudgetInfo, ProviderStatus, UsagePeriod } from "../types";
 const EXTENSION_ID = "openai.chatgpt";
 const API_BASE = "https://api.openai.com";
 
+/** How much of an error response to show. */
+const MAX_ERROR_DETAIL = 300;
+
 /** Approximate cost per 1 000 tokens (GPT-4o list pricing). */
 const COST_PER_1K_INPUT = 0.005;
 const COST_PER_1K_OUTPUT = 0.015;
@@ -217,7 +220,9 @@ export class OpenAIProvider {
 					return null;
 				}
 
-				throw new Error(`OpenAI API ${response.status}: ${await response.text()}`);
+				const detail = (await response.text()).slice(0, MAX_ERROR_DETAIL);
+
+				throw new Error(`OpenAI API ${response.status}: ${detail}`);
 			}
 
 			const data = (await response.json()) as OpenAIUsageResponse;

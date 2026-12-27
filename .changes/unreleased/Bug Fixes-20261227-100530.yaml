@@ -1,0 +1,3 @@
+kind: Bug Fixes
+body: "Show clearer messages for timeouts, connection failures and OpenAI errors"
+time: 2026-12-27T10:05:30.000000-06:00

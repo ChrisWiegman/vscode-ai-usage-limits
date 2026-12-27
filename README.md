@@ -154,6 +154,7 @@ test/
     extension.test.ts
     claudeProvider.test.ts
     claudeTokenRefresher.test.ts
+    fetchWithRetry.test.ts
     openaiProvider.test.ts
     sharedCache.test.ts
     statusBarManager.test.ts

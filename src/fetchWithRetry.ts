@@ -20,7 +20,7 @@ export class RateLimitError extends Error {
 	constructor(retryAfter: Date | null) {
 		const when = retryAfter ? ` Try again after ${retryAfter.toLocaleTimeString()}.` : "";
 
-		super(`Anthropic API rate limit exceeded.${when}`);
+		super(`API rate limit exceeded.${when}`);
 		this.name = "RateLimitError";
 		this.retryAfter = retryAfter;
 	}
@@ -33,15 +33,14 @@ export async function fetchWithRetry(
 	let attempt = 0;
 
 	while (true) {
-		const controller = new AbortController();
-		const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-
 		let response: Response;
 
 		try {
-			response = await fetch(url, { ...init, signal: controller.signal });
-		} finally {
-			clearTimeout(timeoutId);
+			// The signal stays active after the headers arrive, so it also covers
+			// reading the body.
+			response = await fetch(url, { ...init, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+		} catch (err) {
+			throw describeFetchError(err, url);
 		}
 
 		if (response.status !== 429) {
@@ -64,6 +63,25 @@ export async function fetchWithRetry(
 
 		attempt++;
 	}
+}
+
+/** Turns fetch's opaque failures ("fetch failed") into something worth showing. */
+function describeFetchError(err: unknown, url: string): unknown {
+	if (!(err instanceof Error)) return err;
+
+	const host = new URL(url).host;
+
+	if (err.name === "TimeoutError") {
+		return new Error(`${host} did not respond within ${FETCH_TIMEOUT_MS / 1_000}s`, { cause: err });
+	}
+
+	if (err instanceof TypeError) {
+		const code = (err.cause as { code?: string } | undefined)?.code;
+
+		return new Error(`Could not reach ${host}${code ? ` (${code})` : ""}`, { cause: err });
+	}
+
+	return err;
 }
 
 function parseRetryAfter(header: string | null): number | null {
