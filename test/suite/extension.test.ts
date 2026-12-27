@@ -2,6 +2,7 @@ import * as assert from "assert";
 import * as sinon from "sinon";
 import * as vscode from "vscode";
 import * as extensionModule from "../../src/extension";
+import sharedCache = require("../../src/sharedCache");
 import { StatusBarManager } from "../../src/statusBarManager";
 import { ClaudeProvider } from "../../src/providers/claudeProvider";
 import { OpenAIProvider } from "../../src/providers/openaiProvider";
@@ -218,6 +219,23 @@ suite("extension activation", () => {
 		const status = updateClaudeStub.lastCall.args[0] as ProviderStatus;
 		assert.ok(status.error?.includes("timed out"), String(status.error));
 		assert.strictEqual(status.authenticated, true);
+	});
+
+	test("Refresh Now fetches again when a refresh is already running", async () => {
+		let answer: (status: ProviderStatus)=> void = noop;
+		getClaudeStatusStub.onFirstCall().callsFake(() => new Promise((resolve) => {
+			answer = resolve;
+		}));
+		sandbox.stub(sharedCache, "clearCache");
+		const activation = extensionModule.activate(fakeContext());
+		await fakeClock.tickAsync(0);
+
+		const manual = commandHandlers.get("ai-limits.refresh")!();
+		answer(claudeStatus);
+		await activation;
+		await manual;
+
+		assert.strictEqual(getClaudeStatusStub.callCount, 2);
 	});
 
 	test("ignores a refresh that finishes after deactivation", async () => {

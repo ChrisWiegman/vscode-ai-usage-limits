@@ -49,6 +49,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	const claude = new ClaudeProvider();
 	const openai = new OpenAIProvider();
 
+	// In-flight guard: if a refresh is already running, callers join the existing
+	// promise rather than starting a duplicate set of API calls.
+	let activeRefreshPromise: Promise<boolean> | undefined;
+
 	try {
 		context.subscriptions.push(
 			vscode.commands.registerCommand(SHOW_OUTPUT_COMMAND, () => output.show()),
@@ -69,9 +73,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 					await vscode.env.openExternal(vscode.Uri.parse(choice.url));
 				}
 			}),
-			vscode.commands.registerCommand(REFRESH_COMMAND, () => {
+			vscode.commands.registerCommand(REFRESH_COMMAND, async () => {
 				clearCache();
-				void refresh();
+
+				// A refresh that is already running may have read the cache before it was
+				// cleared, so joining it is not enough.
+				await activeRefreshPromise;
+				await refresh();
 			}),
 		);
 	} catch (err) {
@@ -91,10 +99,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	statusBar.updateClaude(loadingStatus);
 	statusBar.updateOpenAI(loadingStatus);
 
-	// In-flight guard: if a refresh is already running, callers join the existing
-	// promise rather than starting a duplicate set of API calls.
-	let activeRefreshPromise: Promise<boolean> | undefined;
-
 	// Once both companion extensions are confirmed present, extension-list changes
 	// are irrelevant — only auth-session changes warrant a refresh.
 	let allCompanionsAvailable = false;
@@ -106,6 +110,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
 	// Returns true if any companion extension was not yet registered (retry needed).
 	async function refresh(): Promise<boolean> {
+		if (disposed) return false;
+
 		if (activeRefreshPromise !== undefined) {
 			return activeRefreshPromise;
 		}
