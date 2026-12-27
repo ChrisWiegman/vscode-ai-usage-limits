@@ -14,7 +14,7 @@
  *
  * NOTE: OpenAI's /v1/usage endpoint is a legacy dashboard endpoint that
  * returns data aggregated by UTC calendar day, so the 5-hour figure is
- * pro-rated from today's usage.
+ * pro-rated from the usage of the day(s) it falls on.
  */
 
 import * as fs from "fs";
@@ -180,16 +180,21 @@ export class OpenAIProvider {
 		const oneWeekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
 
 		const subscription = await this.fetchSubscription(accessToken);
-		const fiveHour = await this.fetchPeriod(accessToken, fiveHoursAgo, now);
-		const oneWeek = await this.fetchPeriod(accessToken, oneWeekAgo, now);
+		const usageByDay = await this.fetchUsageByDay(accessToken, collectDays(oneWeekAgo, now));
+
+		if (usageByDay === null) return { fiveHour: null, oneWeek: null };
+
+		const costSince = (start: Date): number => {
+			let total = 0;
+
+			for (const [day, data] of usageByDay) total += extractOpenAICost(data, day, start, now, now);
+
+			return total;
+		};
 
 		return {
-			fiveHour: fiveHour === null
-				? null
-				: { ...fiveHour, limit: subscription?.softLimit ?? null, unit: "usd" },
-			oneWeek: oneWeek === null
-				? null
-				: { ...oneWeek, limit: subscription?.hardLimit ?? null, unit: "usd" },
+			fiveHour: { used: costSince(fiveHoursAgo), limit: subscription?.softLimit ?? null, unit: "usd" },
+			oneWeek: { used: costSince(oneWeekAgo), limit: subscription?.hardLimit ?? null, unit: "usd" },
 		};
 	}
 
@@ -213,14 +218,12 @@ export class OpenAIProvider {
 		return null;
 	}
 
-	private async fetchPeriod(
+	/** Usage per calendar day, or null when the key has no access to the usage API. */
+	private async fetchUsageByDay(
 		token: string,
-		start: Date,
-		end: Date,
-	): Promise<UsagePeriod | null> {
-		const days = collectDays(start, end);
-
-		let totalCost = 0;
+		days: string[],
+	): Promise<Map<string, OpenAIUsageResponse> | null> {
+		const usage = new Map<string, OpenAIUsageResponse>();
 
 		for (const dateStr of days) {
 			const url = `${API_BASE}/v1/usage?date=${dateStr}`;
@@ -238,12 +241,10 @@ export class OpenAIProvider {
 				throw new Error(`OpenAI API ${response.status}: ${detail}`);
 			}
 
-			const data = (await response.json()) as OpenAIUsageResponse;
-
-			totalCost += extractOpenAICost(data, dateStr, start, end);
+			usage.set(dateStr, (await response.json()) as OpenAIUsageResponse);
 		}
 
-		return { used: totalCost, limit: null };
+		return usage;
 	}
 
 	private async fetchSubscription(
@@ -319,13 +320,15 @@ export function collectDays(start: Date, end: Date): string[] {
 /**
  * Converts an OpenAI usage response to an approximate USD cost.
  * For partial days the cost is pro-rated by the fraction of that day that
- * falls within [periodStart, periodEnd].
+ * falls within [periodStart, periodEnd]. Of a day still in progress at `now`,
+ * only the elapsed part counts as the whole: that is when its usage happened.
  */
 export function extractOpenAICost(
 	data: OpenAIUsageResponse,
 	dateStr: string,
 	periodStart: Date,
 	periodEnd: Date,
+	now = new Date(),
 ): number {
 	if (!Array.isArray(data.data) || data.data.length === 0) {
 		return 0;
@@ -336,8 +339,13 @@ export function extractOpenAICost(
 
 	const overlapStart = periodStart > dayStart ? periodStart : dayStart;
 	const overlapEnd = periodEnd < dayEnd ? periodEnd : dayEnd;
-	const dayMs = 24 * 60 * 60 * 1000;
-	const ratio = Math.max(0, (overlapEnd.getTime() - overlapStart.getTime()) / dayMs);
+	const elapsedEnd = now < dayEnd ? now : dayEnd;
+	const elapsedMs = elapsedEnd.getTime() - dayStart.getTime();
+	const overlapMs = overlapEnd.getTime() - overlapStart.getTime();
+
+	if (elapsedMs <= 0 || overlapMs <= 0) return 0;
+
+	const ratio = Math.min(1, overlapMs / elapsedMs);
 
 	let dayCost = 0;
 

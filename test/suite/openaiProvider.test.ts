@@ -158,6 +158,21 @@ suite("OpenAIProvider", () => {
 		assert.strictEqual(budget.fiveHour?.used, 64);
 	});
 
+	test("fetches each day once and counts today's usage in full for the 7-day window", async () => {
+		const today = new Date().toISOString().slice(0, 10);
+		fetchStub.callsFake(async (input: unknown) => {
+			const url = String(input);
+			// 1M input tokens today = $5
+			return fakeResponse(url.includes(today) ? { data: [{ n_context_tokens_total: 1_000_000 }] } : { data: [] });
+		});
+
+		const budget = await provider.fetchBudget("sk-openai-test");
+
+		const urls = fetchStub.getCalls().map((call) => String(call.args[0]));
+		assert.strictEqual(new Set(urls).size, urls.length, urls.join("\n"));
+		assert.ok(Math.abs(budget.oneWeek!.used - 5) < 0.001, String(budget.oneWeek!.used));
+	});
+
 	test("returns cached budget without hitting the network when cache is fresh", async () => {
 		const token = "sk-openai-test";
 		const key = tokenKey(token);
@@ -273,6 +288,19 @@ suite("extractOpenAICost", () => {
 		);
 		const ratio = fiveHourCost / fullDayCost;
 		assert.ok(ratio > 0.19 && ratio < 0.22, `expected ratio ~5/24 (0.208), got ${ratio}`);
+	});
+
+	test("pro-rates a day in progress over its elapsed part", () => {
+		// 10:00, so the last 5 hours are half of the day so far.
+		const now = new Date("2024-01-15T10:00:00Z");
+		const cost = extractOpenAICost(
+			{ data: [{ n_context_tokens_total: 1_000_000 }] },
+			"2024-01-15",
+			new Date("2024-01-15T05:00:00Z"),
+			now,
+			now,
+		);
+		assert.ok(Math.abs(cost - 2.5) < 0.001, String(cost));
 	});
 
 	test("aggregates cost across multiple entries", () => {

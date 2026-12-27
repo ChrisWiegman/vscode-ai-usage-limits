@@ -81,7 +81,7 @@ When the Claude APIs do not provide usable usage data, the extension falls back 
 
 ### 5-Hour Window (OpenAI API Key Mode)
 
-OpenAI's usage endpoint returns data aggregated by UTC calendar day. The 5-hour figure is pro-rated from today's usage based on the elapsed fraction of the day, so it is an approximation.
+OpenAI's usage endpoint returns data aggregated by UTC calendar day. The 5-hour figure is pro-rated from the usage of the day so far (and of the previous day, shortly after midnight UTC), so it is an approximation.
 
 ### OAuth and Session-Based Modes
 
