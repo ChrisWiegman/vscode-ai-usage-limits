@@ -79,12 +79,6 @@ interface OpenAIUsageResponse {
 	}>;
 }
 
-/** Shape of the OpenAI billing subscription response. */
-interface OpenAISubscriptionResponse {
-	hard_limit_usd?: number;
-	soft_limit_usd?: number;
-}
-
 export class OpenAIProvider {
 	async getStatus(): Promise<ProviderStatus> {
 		const extension = vscode.extensions.getExtension(EXTENSION_ID);
@@ -180,7 +174,6 @@ export class OpenAIProvider {
 		const fiveHoursAgo = new Date(now.getTime() - 5 * 60 * 60 * 1000);
 		const oneWeekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
 
-		const subscription = await this.fetchSubscription(accessToken);
 		const usageByDay = await this.fetchUsageByDay(accessToken, collectDays(oneWeekAgo, now));
 
 		if (usageByDay === null) return { fiveHour: null, oneWeek: null };
@@ -194,8 +187,8 @@ export class OpenAIProvider {
 		};
 
 		return {
-			fiveHour: { used: costSince(fiveHoursAgo), limit: subscription?.softLimit ?? null, unit: "usd" },
-			oneWeek: { used: costSince(oneWeekAgo), limit: subscription?.hardLimit ?? null, unit: "usd" },
+			fiveHour: { used: costSince(fiveHoursAgo), limit: null, unit: "usd" },
+			oneWeek: { used: costSince(oneWeekAgo), limit: null, unit: "usd" },
 		};
 	}
 
@@ -271,26 +264,6 @@ export class OpenAIProvider {
 		}
 
 		return usage;
-	}
-
-	private async fetchSubscription(
-		token: string,
-	): Promise<{ softLimit: number | null; hardLimit: number | null } | null> {
-		try {
-			const url = `${API_BASE}/v1/dashboard/billing/subscription`;
-			const response = await fetchWithRetry(url, { headers: buildHeaders(token) });
-
-			if (!response.ok) return null;
-
-			const data = (await response.json()) as OpenAISubscriptionResponse;
-
-			return {
-				softLimit: data.soft_limit_usd ?? null,
-				hardLimit: data.hard_limit_usd ?? null,
-			};
-		} catch {
-			return null;
-		}
 	}
 }
 

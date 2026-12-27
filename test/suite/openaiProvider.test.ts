@@ -103,13 +103,7 @@ suite("OpenAIProvider", () => {
 	});
 
 	test("returns unavailable budget when usage endpoint denies access", async () => {
-		fetchStub.callsFake(async (input: unknown) => {
-			const url = String(input);
-			if (url.includes("/v1/dashboard/billing/subscription")) {
-				return fakeResponse({}, 200);
-			}
-			return fakeResponse({ error: "forbidden" }, 403);
-		});
+		fetchStub.callsFake(async () => fakeResponse({ error: "forbidden" }, 403));
 
 		const budget = await provider.fetchBudget("sk-openai-test");
 
@@ -243,19 +237,13 @@ suite("OpenAIProvider", () => {
 			},
 		};
 		readFileSyncStub.withArgs(CACHE_PATH, "utf8").returns(JSON.stringify(cacheEntry));
-		fetchStub.callsFake(async (input: unknown) => {
-			const url = String(input);
-			if (url.includes("/v1/dashboard/billing/subscription")) {
-				return fakeResponse({ soft_limit_usd: 25, hard_limit_usd: 50 });
-			}
-			return fakeResponse({ data: [] });
-		});
+		fetchStub.callsFake(async () => fakeResponse({ data: [] }));
 
 		const budget = await provider.fetchBudget(token);
 
 		assert.strictEqual(budget.fiveHour!.used, 0);
-		assert.strictEqual(budget.fiveHour!.limit, 25);
-		assert.strictEqual(budget.oneWeek!.limit, 50);
+		assert.strictEqual(budget.fiveHour!.limit, null);
+		assert.strictEqual(budget.oneWeek!.limit, null);
 		assert.ok(mkdirSyncStub.calledOnce, "should ensure cache directory exists");
 		assert.ok(writeFileSyncStub.calledOnce, "should write updated cache");
 	});
