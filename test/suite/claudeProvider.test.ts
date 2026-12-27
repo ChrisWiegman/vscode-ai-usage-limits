@@ -34,11 +34,11 @@ suite("ClaudeProvider", () => {
 	setup(() => {
 		provider = new ClaudeProvider();
 		getExtensionStub = sinon.stub(vscode.extensions, "getExtension");
-		// Stub exec so the keychain lookup immediately fails (non-blocking async),
+		// Stub execFile so the keychain lookup immediately fails (non-blocking async),
 		// which causes resolveToken() to fall through to the file credential.
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		(stubForSource(childProcess, "exec") as any).callsFake(
-			(_cmd: string, _opts: unknown, cb: (err: Error | null, stdout: string)=> void) => {
+		(stubForSource(childProcess, "execFile") as any).callsFake(
+			(_cmd: string, _args: string[], _opts: unknown, cb: (err: Error | null, stdout: string)=> void) => {
 				if (typeof cb === "function") cb(new Error("keychain unavailable"), "");
 				return { unref: () => {}, kill: () => {} };
 			},

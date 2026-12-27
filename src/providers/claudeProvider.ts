@@ -18,7 +18,7 @@
  * calling the API with it.
  */
 
-import { exec } from "child_process";
+import { execFile } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -136,7 +136,7 @@ export class ClaudeProvider {
    * Reads the stored token from the macOS Keychain or the credential file.
    * Returns undefined if no credential is found.
    *
-   * Uses async exec (not execSync) so the VS Code extension host event loop
+   * Uses async execFile (not execFileSync) so the VS Code extension host event loop
    * is never blocked — a blocked loop prevents all timers from firing.
    */
 	async resolveToken(): Promise<string | undefined> {
@@ -150,8 +150,9 @@ export class ClaudeProvider {
 			try {
 				const account = process.env.USER ?? os.userInfo().username;
 				const raw = await new Promise<string>((resolve, reject) => {
-					const child = exec(
-						`security find-generic-password -a "${account}" -w -s "${KEYCHAIN_SERVICE}"`,
+					const child = execFile(
+						"security",
+						["find-generic-password", "-a", account, "-w", "-s", KEYCHAIN_SERVICE],
 						{ encoding: "utf8", timeout: 2_000, killSignal: "SIGKILL" },
 						(error, stdout) => {
 							if (error) reject(error);
