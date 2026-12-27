@@ -24,6 +24,18 @@ suite("fetchWithRetry", () => {
 		assert.strictEqual(fetchStub.callCount, 2);
 	});
 
+	test("cancels unused rate-limit bodies before retrying or giving up", async () => {
+		const first = new Response("busy", { status: 429, headers: { "Retry-After": "0" } });
+		const last = new Response("busy", { status: 429, headers: { "Retry-After": "20" } });
+
+		fetchStub.onFirstCall().resolves(first);
+		fetchStub.onSecondCall().resolves(last);
+
+		await assert.rejects(fetchWithRetry(URL_UNDER_TEST), RateLimitError);
+		assert.ok(first.bodyUsed);
+		assert.ok(last.bodyUsed);
+	});
+
 	test("gives up at once when asked to wait longer than a refresh should take", async () => {
 		fetchStub.resolves(new Response(null, { status: 429, headers: { "Retry-After": "20" } }));
 

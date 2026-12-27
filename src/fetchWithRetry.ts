@@ -50,6 +50,9 @@ export async function fetchWithRetry(
 
 		const retryAfterMs = parseRetryAfter(response.headers.get("Retry-After"));
 
+		// Release the connection even when the provider streams an error body.
+		await response.body?.cancel().catch(() => undefined);
+
 		if (attempt >= MAX_RETRIES) {
 			throw new RateLimitError(retryAfterMs !== null ? new Date(Date.now() + retryAfterMs) : null);
 		}
