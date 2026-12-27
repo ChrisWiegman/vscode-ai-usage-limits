@@ -390,11 +390,12 @@ function notAvailable(): ProviderStatus {
  * Returns the macOS Keychain service name used by Claude Code.
  * When `CLAUDE_CONFIG_DIR` is set, Claude Code appends the first 8 hex chars
  * of the path's SHA-256 digest so separate config directories do not collide.
+ * It normalizes the path to NFC first, which matters for accented characters.
  */
 export function claudeKeychainService(configDir = process.env.CLAUDE_CONFIG_DIR): string {
 	if (!configDir) return KEYCHAIN_SERVICE;
 
-	const suffix = crypto.createHash("sha256").update(configDir).digest("hex").slice(0, 8);
+	const suffix = crypto.createHash("sha256").update(configDir.normalize("NFC")).digest("hex").slice(0, 8);
 
 	return `${KEYCHAIN_SERVICE}-${suffix}`;
 }

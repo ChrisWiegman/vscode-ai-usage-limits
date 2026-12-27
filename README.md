@@ -76,7 +76,7 @@ Clicking the status bar item opens the usage/settings page in your browser (for 
 
 1. On startup the extension checks which of `anthropic.claude-code`, `openai.chatgpt` and, if turned on, `google.google-antigravity` are installed.
 2. For each installed extension it reads credentials from the same on-disk or keychain locations that extension uses:
-   - **Claude Code**: reads the macOS Keychain entry for service `"Claude Code-credentials"` (account = `$USER`). Falls back to `~/.claude/.credentials.json` (or `$CLAUDE_CONFIG_DIR/.credentials.json`) on non-macOS systems or if the keychain is unavailable.
+   - **Claude Code**: reads the macOS Keychain entry for service `"Claude Code-credentials"` (account = `$USER`), or the separate entry that Claude Code keeps per directory when `$CLAUDE_CONFIG_DIR` is set. Falls back to `~/.claude/.credentials.json` (or `$CLAUDE_CONFIG_DIR/.credentials.json`) on non-macOS systems or if the keychain is unavailable.
    - **Codex / ChatGPT**: reads `~/.codex/auth.json` (or `$CODEX_HOME/auth.json`). Credentials that Codex keeps in the system keyring instead are not supported.
    - **Antigravity**: its credentials are never read.
 3. The extension resolves usage data from the most reliable source available:

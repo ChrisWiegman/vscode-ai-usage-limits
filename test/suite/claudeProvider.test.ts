@@ -378,6 +378,10 @@ suite("ClaudeProvider", () => {
 		assert.strictEqual(signedOut.error, null);
 	});
 
+	test("names the Keychain service the same for composed and decomposed config paths", () => {
+		assert.strictEqual(claudeKeychainService("/custom/cafe\u0301"), claudeKeychainService("/custom/caf\u00e9"));
+	});
+
 	test("reads the credentials file from CLAUDE_CONFIG_DIR when set", async () => {
 		const saved = process.env.CLAUDE_CONFIG_DIR;
 		process.env.CLAUDE_CONFIG_DIR = path.join("/custom", "claude");
