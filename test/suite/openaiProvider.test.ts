@@ -128,6 +128,15 @@ suite("OpenAIProvider", () => {
 		assert.strictEqual(budget.oneWeek?.unit, "percent");
 	});
 
+	test("uses the ChatGPT sign-in, not a leftover API key, when auth_mode says so", () => {
+		readFileSyncStub.returns(JSON.stringify({
+			auth_mode: "chatgpt",
+			OPENAI_API_KEY: "sk-leftover",
+			tokens: { access_token: "eyJ.chatgpt" },
+		}));
+		assert.strictEqual(provider.resolveToken(), "eyJ.chatgpt");
+	});
+
 	test("looks past a newer session that has no rate limits yet", async () => {
 		stubForSource(fs, "existsSync").returns(true);
 		stubForSource(fs, "readdirSync").returns(["new.jsonl", "old.jsonl"].map((name) => ({

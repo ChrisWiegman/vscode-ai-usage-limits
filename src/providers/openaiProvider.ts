@@ -8,8 +8,9 @@
  *
  *   `~/.codex/auth.json` (or `$CODEX_HOME/auth.json`)
  *
- * The JSON file contains an `OPENAI_API_KEY` field which is used directly
- * with OpenAI's API.
+ * The JSON file contains an `OPENAI_API_KEY` field, which is used directly with
+ * OpenAI's API, or the `tokens` of a ChatGPT sign-in, for which the rate limits
+ * Codex records in its session files are used.
  *
  * NOTE: OpenAI's /v1/usage endpoint is a legacy dashboard endpoint that
  * returns data aggregated by UTC calendar day, so the 5-hour figure is
@@ -39,6 +40,7 @@ const MAX_ROLLOUT_FILES = 20;
 
 /** Shape of the Codex auth credentials file. */
 interface CodexAuth {
+	auth_mode?: string;
 	OPENAI_API_KEY?: string;
 	tokens?: { access_token?: string };
 }
@@ -116,6 +118,9 @@ export class OpenAIProvider {
 		try {
 			const raw = fs.readFileSync(authFile, "utf8");
 			const auth = JSON.parse(raw) as CodexAuth;
+
+			// A ChatGPT sign-in can leave an API key in the file that Codex does not use.
+			if (auth?.auth_mode === "chatgpt" && auth.tokens?.access_token) return auth.tokens.access_token;
 
 			if (auth?.OPENAI_API_KEY) return auth.OPENAI_API_KEY;
 
