@@ -310,6 +310,73 @@ suite("ClaudeProvider", () => {
 		assert.strictEqual(writeFileSyncStub.callCount, 0, "a failure is not cached as empty usage");
 	});
 
+	test("attempts token renewal once on HTTP 401 and retries when a new token is stored", async () => {
+		getExtensionStub.withArgs(EXTENSION_ID).returns({ ...fakeExtension(), extensionPath: "/ext" });
+		let creds = { claudeAiOauth: { accessToken: "sk-ant-oat01-stale" } };
+		serveCredentials(() => creds);
+		refreshStub.callsFake(async () => {
+			creds = { claudeAiOauth: { accessToken: "sk-ant-oat01-fresh" } };
+			return true;
+		});
+		fetchStub.onFirstCall().resolves(new Response("unauthorized", { status: 401 }));
+		fetchStub.onSecondCall().resolves(fakeResponse({ five_hour: { utilization: 18 }, seven_day: { utilization: 40 } }));
+
+		const status = await provider.getStatus();
+
+		assert.strictEqual(refreshStub.callCount, 1);
+		assert.strictEqual(status.error, null);
+		assert.strictEqual(status.budget?.fiveHour?.used, 18);
+		assert.strictEqual(fetchStub.callCount, 2);
+	});
+
+	test("cancels unused error bodies and formats HTTP-date Retry-After without appending 's'", async () => {
+		const forbidden = new Response("forbidden", { status: 403 });
+		fetchStub.onFirstCall().resolves(forbidden);
+		const empty = await provider.fetchBudget("sk-ant-oat01-forbidden");
+		assert.strictEqual(empty.fiveHour, null);
+		assert.ok(forbidden.bodyUsed, "403 body should be cancelled");
+
+		const dateHeader = "Wed, 21 Oct 2026 07:28:00 GMT";
+		const unavailable = new Response("unavailable", { status: 503, headers: { "Retry-After": dateHeader } });
+		fetchStub.onSecondCall().resolves(unavailable);
+		await assert.rejects(
+			provider.fetchBudget("sk-ant-oat01-503"),
+			new RegExp(`HTTP 503 \\(Retry-After: ${dateHeader}\\)$`),
+		);
+		assert.ok(unavailable.bodyUsed, "503 body should be cancelled");
+	});
+
+	test("preserves last-known cached budget when expired token renewal fails, and reports signed-out if credentials disappear", async () => {
+		const token = "sk-ant-oat01-expired";
+		getExtensionStub.withArgs(EXTENSION_ID).returns(fakeExtension());
+		let creds: unknown = { claudeAiOauth: { accessToken: token, expiresAt: Date.now() - 1_000 } };
+		readFileSyncStub.callsFake((file: fs.PathOrFileDescriptor) => {
+			if (String(file) === CACHE_PATH) {
+				return JSON.stringify({
+					[tokenKey(token)]: {
+						fetchedAt: new Date(Date.now() - 10 * 60_000).toISOString(),
+						budget: { fiveHour: { used: 33, limit: 100, unit: "percent" }, oneWeek: null },
+					},
+				});
+			}
+			if (String(file).endsWith(".credentials.json") && creds) return JSON.stringify(creds);
+			throw new Error("ENOENT");
+		});
+		refreshStub.resolves(false);
+
+		const failed = await provider.getStatus();
+		assert.strictEqual(failed.error, EXPIRED_TOKEN_MESSAGE);
+		assert.strictEqual(failed.budget?.fiveHour?.used, 33);
+
+		refreshStub.callsFake(async () => {
+			creds = undefined;
+			return true;
+		});
+		const signedOut = await provider.getStatus();
+		assert.strictEqual(signedOut.authenticated, false);
+		assert.strictEqual(signedOut.error, null);
+	});
+
 	test("reads the credentials file from CLAUDE_CONFIG_DIR when set", async () => {
 		const saved = process.env.CLAUDE_CONFIG_DIR;
 		process.env.CLAUDE_CONFIG_DIR = path.join("/custom", "claude");

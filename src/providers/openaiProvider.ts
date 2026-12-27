@@ -252,6 +252,8 @@ export class OpenAIProvider {
 				// 401/403/404 means the key lacks usage API access – treat as
 				// unavailable rather than an error.
 				if ([401, 403, 404].includes(response.status)) {
+					await response.body?.cancel().catch(() => undefined);
+
 					return null;
 				}
 

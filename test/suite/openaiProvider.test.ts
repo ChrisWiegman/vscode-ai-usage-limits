@@ -111,13 +111,15 @@ suite("OpenAIProvider", () => {
 		assert.strictEqual(token, undefined);
 	});
 
-	test("returns unavailable budget when usage endpoint denies access", async () => {
-		fetchStub.callsFake(async () => fakeResponse({ error: "forbidden" }, 403));
+	test("returns unavailable budget and cancels body when usage endpoint denies access", async () => {
+		const denied = new Response(JSON.stringify({ error: "forbidden" }), { status: 403 });
+		fetchStub.resolves(denied);
 
 		const budget = await provider.fetchBudget("sk-openai-test");
 
 		assert.strictEqual(budget.fiveHour, null);
 		assert.strictEqual(budget.oneWeek, null);
+		assert.ok(denied.bodyUsed, "403 body should be cancelled");
 		assert.strictEqual(writeFileSyncStub.called, true, "should cache null budgets to avoid repeated API calls");
 	});
 

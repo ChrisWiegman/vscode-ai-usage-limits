@@ -59,6 +59,13 @@ export const EXPIRED_TOKEN_MESSAGE =
 export const REJECTED_TOKEN_MESSAGE =
 	"Claude rejected the stored sign-in. Send a message in Claude Code to renew it, or sign in there again.";
 
+class RejectedTokenError extends Error {
+	constructor() {
+		super(REJECTED_TOKEN_MESSAGE);
+		this.name = "RejectedTokenError";
+	}
+}
+
 /** A token this close to expiry is treated as expired. */
 const EXPIRY_MARGIN_MS = 60_000;
 
@@ -116,15 +123,30 @@ export class ClaudeProvider {
 			return { available: true, authenticated: false, budget: null, error: null };
 		}
 
+		let renewed = false;
+
 		// An expired token is rejected by the usage endpoint (often as HTTP 429,
 		// which reads as an endless rate limit): renew it first, and never send it.
 		if (isExpired(credential)) {
+			const previousToken = credential.token;
+
+			renewed = true;
+
 			if (await refreshClaudeToken(findClaudeCli(extension.extensionPath))) {
 				credential = await this.resolveCredential();
 			}
 
-			if (credential === undefined || isExpired(credential)) {
-				return { available: true, authenticated: true, budget: null, error: EXPIRED_TOKEN_MESSAGE };
+			if (credential === undefined) {
+				return { available: true, authenticated: false, budget: null, error: null };
+			}
+
+			if (isExpired(credential)) {
+				return {
+					available: true,
+					authenticated: true,
+					budget: readLastKnown(tokenKey(previousToken)),
+					error: EXPIRED_TOKEN_MESSAGE,
+				};
 			}
 		}
 
@@ -133,6 +155,35 @@ export class ClaudeProvider {
 
 			return { available: true, authenticated: true, budget, error: null };
 		} catch (err) {
+			if (err instanceof RejectedTokenError && !renewed) {
+				const rejectedToken = credential.token;
+
+				if (await refreshClaudeToken(findClaudeCli(extension.extensionPath))) {
+					const refreshed = await this.resolveCredential();
+
+					if (refreshed === undefined) {
+						return { available: true, authenticated: false, budget: null, error: null };
+					}
+
+					if (!isExpired(refreshed) && refreshed.token !== rejectedToken) {
+						try {
+							const budget = await this.fetchBudget(refreshed.token);
+
+							return { available: true, authenticated: true, budget, error: null };
+						} catch (retryErr) {
+							const retryMessage = retryErr instanceof Error ? retryErr.message : String(retryErr);
+
+							return {
+								available: true,
+								authenticated: true,
+								budget: readLastKnown(tokenKey(refreshed.token)) ?? readLastKnown(tokenKey(rejectedToken)),
+								error: retryMessage,
+							};
+						}
+					}
+				}
+			}
+
 			const message = err instanceof Error ? err.message : String(err);
 
 			return { available: true, authenticated: true, budget: readLastKnown(tokenKey(credential.token)), error: message };
@@ -257,8 +308,10 @@ export class ClaudeProvider {
 		});
 
 		if (!response.ok) {
+			await response.body?.cancel().catch(() => undefined);
+
 			if (response.status === 401) {
-				throw new Error(REJECTED_TOKEN_MESSAGE);
+				throw new RejectedTokenError();
 			}
 
 			if (response.status === 403) {
@@ -266,8 +319,10 @@ export class ClaudeProvider {
 				return null;
 			}
 
-			const retryAfter = response.headers.get("Retry-After");
-			const detail = retryAfter ? ` (Retry-After: ${retryAfter}s)` : "";
+			const retryAfter = response.headers?.get("Retry-After")?.trim();
+			const detail = retryAfter
+				? ` (Retry-After: ${/^\d+$/.test(retryAfter) ? `${retryAfter}s` : retryAfter})`
+				: "";
 
 			throw new Error(`Anthropic API returned HTTP ${response.status}${detail}`);
 		}

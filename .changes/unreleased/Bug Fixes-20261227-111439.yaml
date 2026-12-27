@@ -1,0 +1,3 @@
+kind: Bug Fixes
+body: Keep last-known Claude usage on expired tokens, retry token renewal once on HTTP 401, and cancel unused error response bodies
+time: 2026-12-27T11:14:39.942638-06:00
