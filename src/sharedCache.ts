@@ -23,6 +23,10 @@ import { BudgetInfo, UsagePeriod } from "./types";
  *  would only be renewed on every second one. */
 export const CACHE_TTL_MS = 4.5 * 60 * 1000;
 
+/** Entries older than this are dropped on write. OAuth tokens rotate every few
+ *  hours and each one gets its own key, so the file would otherwise only grow. */
+const ENTRY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
 export const CACHE_PATH = path.join(os.homedir(), ".claude", ".ai-limits-cache.json");
 
 // ---------------------------------------------------------------------------
@@ -142,7 +146,7 @@ function readCacheFile(): CacheFile {
 	return file as CacheFile;
 }
 
-/** Replaces one entry. Failures are swallowed. */
+/** Replaces one entry and drops outdated ones. Failures are swallowed. */
 function updateEntry(key: string, update: (existing: CacheEntry | undefined)=> CacheEntry): void {
 	try {
 		let file: CacheFile = {};
@@ -153,13 +157,22 @@ function updateEntry(key: string, update: (existing: CacheEntry | undefined)=> C
 			// File absent or corrupt — start fresh.
 		}
 
-		file[key] = update(file[key]);
+		const kept = Object.entries(file).filter(([, entry]) => isWorthKeeping(entry));
+		const next: CacheFile = { ...Object.fromEntries(kept), [key]: update(file[key]) };
 
 		fs.mkdirSync(path.dirname(CACHE_PATH), { recursive: true });
-		fs.writeFileSync(CACHE_PATH, JSON.stringify(file), "utf8");
+		fs.writeFileSync(CACHE_PATH, JSON.stringify(next), "utf8");
 	} catch {
 		// Cache write failure is non-fatal.
 	}
+}
+
+function isWorthKeeping(entry: CacheEntry): boolean {
+	const now = Date.now();
+	const fetchedAt = new Date(entry?.fetchedAt ?? NaN).getTime();
+	const backoffUntil = new Date(entry?.backoffUntil ?? NaN).getTime();
+
+	return now - fetchedAt < ENTRY_MAX_AGE_MS || backoffUntil > now;
 }
 
 // ---------------------------------------------------------------------------

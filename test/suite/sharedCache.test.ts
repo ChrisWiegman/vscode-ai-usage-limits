@@ -191,6 +191,21 @@ suite("sharedCache", () => {
 		}
 	});
 
+	test("drops outdated entries on write, but keeps an active backoff", () => {
+		const old = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+		const future = new Date(Date.now() + 60_000).toISOString();
+		const budget = { fiveHour: null, oneWeek: null };
+		readFileSyncStub.returns(JSON.stringify({
+			outdated: { fetchedAt: old, budget },
+			limited: { fetchedAt: old, budget, backoffUntil: future },
+		}));
+
+		writeCache("mykey", budget);
+
+		const written = JSON.parse(writeFileSyncStub.firstCall.args[1] as string) as object;
+		assert.deepStrictEqual(Object.keys(written).sort(), ["limited", "mykey"]);
+	});
+
 	test("replaces a cache file that holds something other than an object", () => {
 		readFileSyncStub.returns("null");
 		writeCache("mykey", { fiveHour: null, oneWeek: null });
