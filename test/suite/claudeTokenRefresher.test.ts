@@ -177,6 +177,10 @@ suite("claudeTokenRefresher", () => {
 		assert.strictEqual(spawnStub.callCount, 2);
 	});
 
+	test("allows another attempt at the next 5-minute poll", () => {
+		assert.ok(REFRESH_COOLDOWN_MS < 5 * 60_000 - 10_000);
+	});
+
 	test("respects a renewal cooldown written by another window in the shared cache", async () => {
 		spawnStub.callsFake(() => fakeCli(() =>
 			JSON.stringify({ type: "control_response", response: { subtype: "success" } }) + "\n",

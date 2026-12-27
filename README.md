@@ -98,7 +98,7 @@ Clicking the status bar item opens the usage/settings page in your browser (for 
 
 ### Claude Token Renewal
 
-Claude Code normally keeps the stored OAuth token fresh on its own. When it authenticates another way — for example with a long-lived `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`, which is also what the Claude agent in VS Code's chat can use — nothing renews the stored token, and it expires after a few hours. The extension then renews it through the `claude` CLI (the one bundled with the Claude Code extension, or else one found on `PATH` or in `~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin`, `/usr/local/bin`), started without `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` so that it uses the stored credentials. At most one attempt is made every 5 minutes. If the renewal fails, send a message in Claude Code to renew the token.
+Claude Code normally keeps the stored OAuth token fresh on its own. When it authenticates another way — for example with a long-lived `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`, which is also what the Claude agent in VS Code's chat can use — nothing renews the stored token, and it expires after a few hours. The extension then renews it through the `claude` CLI (the one bundled with the Claude Code extension, or else one found on `PATH` or in `~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin`, `/usr/local/bin`), started without `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` so that it uses the stored credentials. At most one attempt is made per 5-minute refresh, by one window. If the renewal fails, send a message in Claude Code to renew the token.
 
 ### Claude API Key Costs
 

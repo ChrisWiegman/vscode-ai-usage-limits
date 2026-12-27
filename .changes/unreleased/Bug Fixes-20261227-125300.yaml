@@ -1,0 +1,3 @@
+kind: Bug Fixes
+body: "Retry a failed Claude sign-in renewal at the next refresh, instead of sometimes only at the one after it"
+time: 2026-12-27T12:53:00.000000-06:00

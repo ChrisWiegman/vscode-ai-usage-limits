@@ -25,8 +25,13 @@ import { clearCacheEntry, getRateLimitBackoff, writeRateLimitBackoff } from "./s
 /** How long to wait for the CLI to answer before giving up. */
 export const REFRESH_TIMEOUT_MS = 30_000;
 
-/** Minimum time between two renewal attempts, so a failing one is not repeated every refresh. */
-export const REFRESH_COOLDOWN_MS = 5 * 60 * 1000;
+/**
+ * Minimum time between two renewal attempts, so that extra refreshes and other
+ * windows do not repeat a failing one. Must stay shorter than the 5-minute poll
+ * interval: an attempt starts a moment after its poll did, so with an equal time
+ * the next poll could come just too early to try again.
+ */
+export const REFRESH_COOLDOWN_MS = 4.5 * 60 * 1000;
 
 /**
  * Variables that make Claude Code authenticate with something other than its
