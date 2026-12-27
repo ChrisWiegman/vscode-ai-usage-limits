@@ -217,6 +217,29 @@ suite("OpenAIProvider", () => {
 		assert.ok(Math.abs(budget.oneWeek!.used - 5) < 0.001, String(budget.oneWeek!.used));
 	});
 
+	test("fetches daily usage concurrently in bounded batches and stops on access denial", async () => {
+		let inFlight = 0;
+		let maxInFlight = 0;
+
+		fetchStub.callsFake(async () => {
+			inFlight++;
+			maxInFlight = Math.max(maxInFlight, inFlight);
+			await new Promise((resolve) => setImmediate(resolve));
+			inFlight--;
+			return fakeResponse({ data: [] });
+		});
+
+		await provider.fetchBudget("sk-openai-concurrent");
+		assert.ok(maxInFlight > 1 && maxInFlight <= 4, `expected 2..4 concurrent fetches, saw ${maxInFlight}`);
+
+		fetchStub.resetHistory();
+		fetchStub.callsFake(async () => new Response("forbidden", { status: 403 }));
+
+		const denied = await provider.fetchBudget("sk-openai-denied");
+		assert.strictEqual(denied.oneWeek, null);
+		assert.strictEqual(fetchStub.callCount, 4, "stops after the first batch hits 403");
+	});
+
 	test("returns cached budget without hitting the network when cache is fresh", async () => {
 		const token = "sk-openai-test";
 		const key = tokenKey(token);

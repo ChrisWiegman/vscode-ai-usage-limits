@@ -40,6 +40,9 @@ const COST_PER_1K_OUTPUT = 0.015;
 /** How many session files to search for a rate-limit snapshot, newest first. */
 const MAX_ROLLOUT_FILES = 20;
 
+/** Maximum concurrent daily requests to OpenAI's legacy usage endpoint. */
+const USAGE_FETCH_CONCURRENCY = 4;
+
 /** Shape of the Codex auth credentials file. */
 interface CodexAuth {
 	auth_mode?: string;
@@ -244,25 +247,36 @@ export class OpenAIProvider {
 	): Promise<Map<string, OpenAIUsageResponse> | null> {
 		const usage = new Map<string, OpenAIUsageResponse>();
 
-		for (const dateStr of days) {
-			const url = `${API_BASE}/v1/usage?date=${dateStr}`;
-			const response = await fetchWithRetry(url, { headers: buildHeaders(token) });
+		for (let i = 0; i < days.length; i += USAGE_FETCH_CONCURRENCY) {
+			const batch = days.slice(i, i + USAGE_FETCH_CONCURRENCY);
+			const results = await Promise.all(
+				batch.map(async (dateStr): Promise<[string, OpenAIUsageResponse | null]> => {
+					const url = `${API_BASE}/v1/usage?date=${dateStr}`;
+					const response = await fetchWithRetry(url, { headers: buildHeaders(token) });
 
-			if (!response.ok) {
-				// 401/403/404 means the key lacks usage API access – treat as
-				// unavailable rather than an error.
-				if ([401, 403, 404].includes(response.status)) {
-					await response.body?.cancel().catch(() => undefined);
+					if (!response.ok) {
+						// 401/403/404 means the key lacks usage API access – treat as
+						// unavailable rather than an error.
+						if ([401, 403, 404].includes(response.status)) {
+							await response.body?.cancel().catch(() => undefined);
 
-					return null;
-				}
+							return [dateStr, null];
+						}
 
-				const detail = (await response.text()).slice(0, MAX_ERROR_DETAIL);
+						const detail = (await response.text()).slice(0, MAX_ERROR_DETAIL);
 
-				throw new Error(`OpenAI API ${response.status}: ${detail}`);
+						throw new Error(`OpenAI API ${response.status}: ${detail}`);
+					}
+
+					return [dateStr, (await response.json()) as OpenAIUsageResponse];
+				}),
+			);
+
+			for (const [dateStr, data] of results) {
+				if (data === null) return null;
+
+				usage.set(dateStr, data);
 			}
-
-			usage.set(dateStr, (await response.json()) as OpenAIUsageResponse);
 		}
 
 		return usage;
