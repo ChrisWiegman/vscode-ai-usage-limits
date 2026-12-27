@@ -342,10 +342,7 @@ export class ClaudeProvider {
 		now: Date,
 	): Promise<BudgetInfo | null> {
 		const projectRoot = path.join(claudeConfigDir(), "projects");
-
-		if (!fs.existsSync(projectRoot)) return null;
-
-		const files = collectJsonlFiles(projectRoot, oneWeekAgo);
+		const files = await collectJsonlFiles(projectRoot, oneWeekAgo);
 
 		if (files.length === 0) return null;
 
@@ -357,13 +354,10 @@ export class ClaudeProvider {
 		const seen = new Map<string, { cost: number; inFiveHour: boolean }>();
 
 		for (const file of files) {
-			// A week of sessions can be a lot of data; let other work run in between.
-			await new Promise((resolve) => setImmediate(resolve));
-
 			let raw: string;
 
 			try {
-				raw = fs.readFileSync(file, "utf8");
+				raw = await fs.promises.readFile(file, "utf8");
 			} catch {
 				continue;
 			}
@@ -482,28 +476,26 @@ function extractMonthlySpend(extra: ClaudeOAuthExtraUsage | null | undefined): M
 }
 
 /** Session files under `root` written since `since` (older ones hold no usage of interest). */
-function collectJsonlFiles(root: string, since: Date): string[] {
+async function collectJsonlFiles(root: string, since: Date): Promise<string[]> {
 	const files: string[] = [];
 	const stack: string[] = [root];
 
 	while (stack.length > 0) {
 		const current = stack.pop()!;
-		const entries: fs.Dirent[] = (() => {
-			try {
-				return fs.readdirSync(current, { withFileTypes: true });
-			} catch {
-				return [];
-			}
-		})();
+		let entries: fs.Dirent[];
 
-		if (entries.length === 0) continue;
+		try {
+			entries = await fs.promises.readdir(current, { withFileTypes: true });
+		} catch {
+			continue;
+		}
 
 		for (const entry of entries) {
 			const fullPath = path.join(current, entry.name);
 
 			if (entry.isDirectory()) {
 				stack.push(fullPath);
-			} else if (entry.isFile() && entry.name.endsWith(".jsonl") && modifiedSince(fullPath, since)) {
+			} else if (entry.isFile() && entry.name.endsWith(".jsonl") && await modifiedSince(fullPath, since)) {
 				files.push(fullPath);
 			}
 		}
@@ -512,9 +504,9 @@ function collectJsonlFiles(root: string, since: Date): string[] {
 	return files;
 }
 
-function modifiedSince(file: string, since: Date): boolean {
+async function modifiedSince(file: string, since: Date): Promise<boolean> {
 	try {
-		return fs.statSync(file).mtimeMs >= since.getTime();
+		return (await fs.promises.stat(file)).mtimeMs >= since.getTime();
 	} catch {
 		return true;
 	}

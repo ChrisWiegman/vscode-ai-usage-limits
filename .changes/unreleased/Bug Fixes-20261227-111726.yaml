@@ -1,0 +1,3 @@
+kind: Bug Fixes
+body: Read Claude and Codex session JSONL logs asynchronously to avoid blocking the extension host event loop
+time: 2026-12-27T11:17:26.185136-06:00

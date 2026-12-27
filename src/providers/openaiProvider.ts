@@ -205,7 +205,7 @@ export class OpenAIProvider {
 			}
 		}
 
-		const recorded = this.readBudgetFromCodexSessions();
+		const recorded = await this.readBudgetFromCodexSessions();
 
 		if (recorded && (recorded.fiveHour || recorded.oneWeek)) return recorded;
 
@@ -217,15 +217,15 @@ export class OpenAIProvider {
 		return recorded ?? zeroPercentBudget();
 	}
 
-	private readBudgetFromCodexSessions(): BudgetInfo | null {
+	private async readBudgetFromCodexSessions(): Promise<BudgetInfo | null> {
 		const codexHome = codexHomeDir();
 		const sessionsRoot = path.join(codexHome, "sessions");
 
 		// A session has no snapshot until its first response, so the newest file
 		// alone is not enough: right after starting one, it would hide the usage.
-		for (const { file, mtimeMs } of findRolloutFiles(sessionsRoot).slice(0, MAX_ROLLOUT_FILES)) {
+		for (const { file, mtimeMs } of (await findRolloutFiles(sessionsRoot)).slice(0, MAX_ROLLOUT_FILES)) {
 			try {
-				const raw = fs.readFileSync(file, "utf8");
+				const raw = await fs.promises.readFile(file, "utf8");
 				const budget = parseCodexRateLimitsFromRollout(raw, new Date(mtimeMs));
 
 				if (budget) return budget;
@@ -366,24 +366,19 @@ export function extractOpenAICost(
 }
 
 /** All session files under `root`, most recently written first. */
-function findRolloutFiles(root: string): Array<{ file: string; mtimeMs: number }> {
-	if (!fs.existsSync(root)) return [];
-
+async function findRolloutFiles(root: string): Promise<Array<{ file: string; mtimeMs: number }>> {
 	const stack: string[] = [root];
-
 	const files: Array<{ file: string; mtimeMs: number }> = [];
 
 	while (stack.length > 0) {
 		const current = stack.pop()!;
-		const entries: fs.Dirent[] = (() => {
-			try {
-				return fs.readdirSync(current, { withFileTypes: true });
-			} catch {
-				return [];
-			}
-		})();
+		let entries: fs.Dirent[];
 
-		if (entries.length === 0) continue;
+		try {
+			entries = await fs.promises.readdir(current, { withFileTypes: true });
+		} catch {
+			continue;
+		}
 
 		for (const entry of entries) {
 			const fullPath = path.join(current, entry.name);
@@ -398,7 +393,7 @@ function findRolloutFiles(root: string): Array<{ file: string; mtimeMs: number }
 			}
 
 			try {
-				files.push({ file: fullPath, mtimeMs: fs.statSync(fullPath).mtimeMs });
+				files.push({ file: fullPath, mtimeMs: (await fs.promises.stat(fullPath)).mtimeMs });
 			} catch {
 				// Removed since it was listed.
 			}

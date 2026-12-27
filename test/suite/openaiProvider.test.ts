@@ -20,6 +20,9 @@ suite("OpenAIProvider", () => {
 	let provider: OpenAIProvider;
 	let getExtensionStub: sinon.SinonStub;
 	let readFileSyncStub: sinon.SinonStub;
+	let readdirAsyncStub: sinon.SinonStub;
+	let statAsyncStub: sinon.SinonStub;
+	let readFileAsyncStub: sinon.SinonStub;
 	let fetchStub: sinon.SinonStub;
 	let writeFileSyncStub: sinon.SinonStub;
 	let mkdirSyncStub: sinon.SinonStub;
@@ -28,6 +31,9 @@ suite("OpenAIProvider", () => {
 		provider = new OpenAIProvider();
 		getExtensionStub = sinon.stub(vscode.extensions, "getExtension");
 		readFileSyncStub = stubForSource(fs, "readFileSync");
+		readdirAsyncStub = stubForSource(fs.promises, "readdir").rejects(new Error("ENOENT"));
+		statAsyncStub = stubForSource(fs.promises, "stat").resolves({ mtimeMs: Date.now() });
+		readFileAsyncStub = stubForSource(fs.promises, "readFile").rejects(new Error("ENOENT"));
 		writeFileSyncStub = stubForSource(fs, "writeFileSync");
 		stubForSource(fs, "renameSync");
 		mkdirSyncStub = stubForSource(fs, "mkdirSync");
@@ -125,8 +131,6 @@ suite("OpenAIProvider", () => {
 	});
 
 	test("returns zero-percent budget for JWT tokens when no Codex session data exists", async () => {
-		stubForSource(fs, "existsSync").returns(false);
-
 		const budget = await provider.fetchBudget("eyJ.fake.jwt");
 
 		assert.strictEqual(budget.fiveHour?.used, 0);
@@ -165,15 +169,13 @@ suite("OpenAIProvider", () => {
 
 	test("falls back to recorded limits when Codex cannot tell, or reports the failure", async () => {
 		sinon.stub(codex, "readCodexRateLimits").rejects(new Error("offline"));
-		const existsStub = stubForSource(fs, "existsSync").returns(false);
 
 		await assert.rejects(provider.fetchBudget("eyJ.fake.jwt", "/fake/codex"), /offline/);
 		assert.strictEqual(writeFileSyncStub.callCount, 0, "a failure is not cached");
 
-		existsStub.returns(true);
-		stubForSource(fs, "readdirSync").returns([{ name: "a.jsonl", isDirectory: () => false, isFile: () => true }]);
-		stubForSource(fs, "statSync").returns({ mtimeMs: Date.now() });
-		readFileSyncStub.returns(rollout({ primary: { used_percent: 33, window_minutes: 300 } }));
+		readdirAsyncStub.resolves([{ name: "a.jsonl", isDirectory: () => false, isFile: () => true }]);
+		statAsyncStub.resolves({ mtimeMs: Date.now() });
+		readFileAsyncStub.resolves(rollout({ primary: { used_percent: 33, window_minutes: 300 } }));
 
 		const budget = await provider.fetchBudget("eyJ.fake.jwt", "/fake/codex");
 		assert.strictEqual(budget.fiveHour?.used, 33);
@@ -181,16 +183,15 @@ suite("OpenAIProvider", () => {
 	});
 
 	test("looks past a newer session that has no rate limits yet", async () => {
-		stubForSource(fs, "existsSync").returns(true);
-		stubForSource(fs, "readdirSync").returns(["new.jsonl", "old.jsonl"].map((name) => ({
+		readdirAsyncStub.resolves(["new.jsonl", "old.jsonl"].map((name) => ({
 			name,
 			isDirectory: () => false,
 			isFile: () => true,
 		})));
-		stubForSource(fs, "statSync").callsFake((file: string) => ({
+		statAsyncStub.callsFake(async (file: string) => ({
 			mtimeMs: Date.now() - (file.endsWith("new.jsonl") ? 0 : 60_000),
 		}));
-		readFileSyncStub.callsFake((file: string) => {
+		readFileAsyncStub.callsFake(async (file: string) => {
 			if (file.endsWith("new.jsonl")) return JSON.stringify({ type: "session_meta" });
 			if (file.endsWith("old.jsonl")) return rollout({ primary: { used_percent: 64, window_minutes: 300 } });
 			throw new Error("ENOENT");

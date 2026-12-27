@@ -26,8 +26,9 @@ suite("ClaudeProvider", () => {
 	let provider: ClaudeProvider;
 	let getExtensionStub: sinon.SinonStub;
 	let readFileSyncStub: sinon.SinonStub;
-	let existsSyncStub: sinon.SinonStub;
-	let readdirSyncStub: sinon.SinonStub;
+	let readdirAsyncStub: sinon.SinonStub;
+	let statAsyncStub: sinon.SinonStub;
+	let readFileAsyncStub: sinon.SinonStub;
 	let fetchStub: sinon.SinonStub;
 	let writeFileSyncStub: sinon.SinonStub;
 	let refreshStub: sinon.SinonStub;
@@ -46,8 +47,9 @@ suite("ClaudeProvider", () => {
 			},
 		);
 		readFileSyncStub = stubForSource(fs, "readFileSync");
-		existsSyncStub = stubForSource(fs, "existsSync");
-		readdirSyncStub = stubForSource(fs, "readdirSync");
+		readdirAsyncStub = stubForSource(fs.promises, "readdir").rejects(new Error("ENOENT"));
+		statAsyncStub = stubForSource(fs.promises, "stat").resolves({ mtimeMs: Date.now() });
+		readFileAsyncStub = stubForSource(fs.promises, "readFile").rejects(new Error("ENOENT"));
 		writeFileSyncStub = stubForSource(fs, "writeFileSync");
 		stubForSource(fs, "renameSync");
 		stubForSource(fs, "mkdirSync");
@@ -258,9 +260,8 @@ suite("ClaudeProvider", () => {
 	});
 
 	test("estimates API-key costs from local Claude project JSONL, without any request", async () => {
-		existsSyncStub.returns(true);
-		readdirSyncStub.returns([fakeDirent("session.jsonl", false)]);
-		readFileSyncStub.returns(
+		readdirAsyncStub.resolves([fakeDirent("session.jsonl", false)]);
+		readFileAsyncStub.resolves(
 			[
 				JSON.stringify({
 					timestamp: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
@@ -290,14 +291,13 @@ suite("ClaudeProvider", () => {
 	});
 
 	test("skips session files last written before the 7-day window", async () => {
-		existsSyncStub.returns(true);
-		readdirSyncStub.returns([fakeDirent("old.jsonl", false)]);
-		stubForSource(fs, "statSync").returns({ mtimeMs: Date.now() - 8 * 24 * 60 * 60 * 1000 });
+		readdirAsyncStub.resolves([fakeDirent("old.jsonl", false)]);
+		statAsyncStub.resolves({ mtimeMs: Date.now() - 8 * 24 * 60 * 60 * 1000 });
 
 		const budget = await provider.fetchBudget("sk-ant-api03-test");
 
 		assert.strictEqual(budget.oneWeek, null);
-		assert.ok(!readFileSyncStub.getCalls().some((call) => String(call.args[0]).endsWith("old.jsonl")));
+		assert.ok(!readFileAsyncStub.getCalls().some((call) => String(call.args[0]).endsWith("old.jsonl")));
 	});
 
 	test("reports a rejected OAuth token instead of showing no usage", async () => {
