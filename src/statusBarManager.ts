@@ -30,6 +30,7 @@ export class StatusBarManager implements vscode.Disposable {
 			vscode.StatusBarAlignment.Right,
 			100,
 		);
+		this.item.name = "AI Usage Limits";
 	}
 
 	setRefreshInfo(last: Date, next: Date): void {
