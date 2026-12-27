@@ -92,6 +92,16 @@ suite("sharedCache", () => {
 		assert.strictEqual(result!.oneWeek!.used, 77);
 	});
 
+	test("expires a fresh cache entry when either window resets after the fetch", () => {
+		const fetchedAt = new Date(Date.now() - 60_000).toISOString();
+		const period = { used: 90, limit: 100, resetsAt: new Date(Date.now() - 1000).toISOString() };
+
+		for (const budget of [{ fiveHour: period, oneWeek: null }, { fiveHour: null, oneWeek: period }]) {
+			readFileSyncStub.returns(JSON.stringify({ mykey: { fetchedAt, budget } }));
+			assert.strictEqual(readCache("mykey"), null);
+		}
+	});
+
 	test("deserializes resetsAt date correctly", () => {
 		const resetsAt = "2026-03-22T12:00:00.000Z";
 		const file = {

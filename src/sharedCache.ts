@@ -77,14 +77,25 @@ export function readCache(key: string): BudgetInfo | null {
 		}
 
 		const fetchedAt = new Date(entry.fetchedAt);
-		const age = Date.now() - fetchedAt.getTime();
+		const now = Date.now();
+		const age = now - fetchedAt.getTime();
 
 		// Written so that an unparsable date (NaN) or one in the future is a miss.
 		if (!(age >= 0 && age <= CACHE_TTL_MS)) {
 			return null;
 		}
 
-		return { ...deserializeBudget(entry.budget), fetchedAt };
+		const budget = deserializeBudget(entry.budget);
+
+		// Only invalidate on a reset since the fetch. A provider may still
+		// report a past reset when the next window has no activity.
+		for (const period of [budget.fiveHour, budget.oneWeek]) {
+			const reset = period?.resetsAt?.getTime();
+
+			if (reset !== undefined && reset > fetchedAt.getTime() && reset <= now) return null;
+		}
+
+		return { ...budget, fetchedAt };
 	} catch {
 		return null;
 	}

@@ -1,0 +1,3 @@
+kind: Bug Fixes
+body: Refresh cached usage when a five-hour or weekly window resets between polls.
+time: 2026-12-27T10:24:11.591297-06:00
