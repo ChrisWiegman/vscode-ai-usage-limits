@@ -6,7 +6,7 @@ A VS Code extension that shows your **Claude** and **Codex** usage in the status
 
 - **Claude budget** – powered by the [Claude Code](https://marketplace.visualstudio.com/items?itemName=anthropic.claude-code) extension login
 - **Codex budget** – powered by the [ChatGPT](https://marketplace.visualstudio.com/items?itemName=openai.chatgpt) extension login
-- **Quick jump to account settings** – click either status bar meter to open that service's settings page
+- **Quick jump to account settings** – click the status bar item to open the service's usage page (with both services shown, you choose which one)
 - **Manual refresh** – run `AI Limits: Refresh Now` from the Command Palette to clear the cache and fetch immediately
 - Shows **last 5 hours** and **last 7 days** in the status bar
 - Displays **USD spend** for API-key based accounts and **percentage utilization** for OAuth/session-based accounts
@@ -47,16 +47,16 @@ Examples of the compact states:
 
 Hover over an item for a detailed tooltip with exact figures, reset times when known, and refresh timing.
 
-Clicking a status bar item opens the corresponding usage/settings page in your browser. VS Code may show a trusted-domain warning the first time you open links to `https://claude.ai` or `https://chatgpt.com`. To avoid future prompts, add those domains once through `Trusted Domains: Manage Trusted Domains`.
+Clicking the status bar item opens the usage/settings page in your browser, or the extension's log when there is an error. VS Code may show a trusted-domain warning the first time you open links to `https://claude.ai` or `https://chatgpt.com`. To avoid future prompts, add those domains once through `Trusted Domains: Manage Trusted Domains`.
 
 ## How It Works
 
 1. On startup the extension checks whether `anthropic.claude-code` and/or `openai.chatgpt` are installed.
 2. For each installed extension it reads credentials from the same on-disk or keychain locations that extension uses:
    - **Claude Code**: reads the macOS Keychain entry for service `"Claude Code-credentials"` (account = `$USER`). Falls back to `~/.claude/.credentials.json` (or `$CLAUDE_CONFIG_DIR/.credentials.json`) on non-macOS systems or if the keychain is unavailable.
-   - **Codex / ChatGPT**: reads `~/.codex/auth.json` (or `$CODEX_HOME/auth.json`).
+   - **Codex / ChatGPT**: reads `~/.codex/auth.json` (or `$CODEX_HOME/auth.json`). Credentials that Codex keeps in the system keyring instead are not supported.
 3. The extension resolves usage data from the most reliable source available:
-   - **Claude API key auth**: `GET https://api.anthropic.com/v1/usage` with `start_time` / `end_time`
+   - **Claude API key auth**: `GET https://api.anthropic.com/v1/usage` with `start_time` / `end_time`. This endpoint currently answers 404, so the local estimate described under [Claude Fallback Behavior](#claude-fallback-behavior) is used
    - **Claude OAuth auth**: `GET https://api.anthropic.com/api/oauth/usage` for 5-hour and 7-day utilization percentages. If the stored OAuth token has expired (its `expiresAt`), it is renewed first by Claude Code itself: the `claude` CLI is started in stream-json mode, asked to `initialize` (which loads and refreshes its stored credentials, without any model request) and stopped. The expired token is never sent; if it cannot be renewed the status shows that the sign-in expired.
    - **OpenAI API key auth**: `GET https://api.openai.com/v1/usage?date=YYYY-MM-DD` plus `GET /v1/dashboard/billing/subscription`
    - **Codex ChatGPT OAuth auth**: searches `~/.codex/sessions/` recursively for the most recently modified `.jsonl` file that has a `rate_limits` snapshot and uses its `300` minute and `10080` minute windows. Windows of other lengths are not shown
@@ -140,12 +140,12 @@ npm run watch
 src/
   extension.ts          Entry point; wires providers, status bar, and refresh timer
   types.ts              Shared TypeScript interfaces
-  statusBarManager.ts   Creates and updates the two status bar items
+  statusBarManager.ts   Creates and updates the status bar item
   fetchWithRetry.ts     Fetch wrapper with retry/back-off logic
   claudePaths.ts        Locates Claude Code's configuration directory
   claudePricing.ts      Anthropic list prices and cost estimation
   claudeTokenRefresher.ts  Renews an expired Claude Code token through the `claude` CLI
-  sharedCache.ts        In-memory cache keyed by token hash
+  sharedCache.ts        File cache shared by all windows, keyed by token hash
   providers/
     claudeProvider.ts   Reads Claude credentials, then uses API and local fallbacks
     openaiProvider.ts   Reads Codex credentials, then uses API or session snapshots
