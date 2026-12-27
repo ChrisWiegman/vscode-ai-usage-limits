@@ -27,6 +27,7 @@ suite("ClaudeProvider", () => {
 	let fetchStub: sinon.SinonStub;
 	let writeFileSyncStub: sinon.SinonStub;
 	let refreshStub: sinon.SinonStub;
+	let findCliStub: sinon.SinonStub;
 
 	setup(() => {
 		provider = new ClaudeProvider();
@@ -46,6 +47,7 @@ suite("ClaudeProvider", () => {
 		writeFileSyncStub = stubForSource(fs, "writeFileSync");
 		fetchStub = stubForSource(global, "fetch" as keyof typeof global);
 		refreshStub = sinon.stub(refresher, "refreshClaudeToken").resolves(false);
+		findCliStub = sinon.stub(refresher, "findClaudeCli").returns("/fake/claude");
 	});
 
 	teardown(() => {
@@ -291,7 +293,7 @@ suite("ClaudeProvider", () => {
 	}
 
 	test("renews an expired token through Claude Code, then uses the fresh one", async () => {
-		getExtensionStub.withArgs(EXTENSION_ID).returns(fakeExtension());
+		getExtensionStub.withArgs(EXTENSION_ID).returns({ ...fakeExtension(), extensionPath: "/ext" });
 		let creds = { claudeAiOauth: { accessToken: "sk-ant-oat01-old", expiresAt: Date.now() - 3_600_000 } };
 		serveCredentials(() => creds);
 		refreshStub.callsFake(async () => {
@@ -302,7 +304,8 @@ suite("ClaudeProvider", () => {
 
 		const status = await provider.getStatus();
 
-		assert.strictEqual(refreshStub.callCount, 1);
+		assert.ok(findCliStub.calledOnceWithExactly("/ext"), "looks inside the Claude Code extension");
+		assert.ok(refreshStub.calledOnceWithExactly("/fake/claude"));
 		assert.strictEqual(status.error, null);
 		assert.strictEqual(status.budget!.oneWeek!.used, 29);
 		const auth = (fetchStub.firstCall.args[1] as RequestInit).headers as Record<string, string>;

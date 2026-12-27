@@ -22,7 +22,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
-import { refreshClaudeToken } from "../claudeTokenRefresher";
+import { findClaudeCli, refreshClaudeToken } from "../claudeTokenRefresher";
 import { RateLimitError, fetchWithRetry } from "../fetchWithRetry";
 import { getRateLimitBackoff, readCache, tokenKey, writeCache, writeRateLimitBackoff } from "../sharedCache";
 import { BudgetInfo, ProviderStatus, UsagePeriod } from "../types";
@@ -49,7 +49,7 @@ export interface StoredCredential {
 
 /** Shown when the stored OAuth token expired and could not be renewed. */
 export const EXPIRED_TOKEN_MESSAGE =
-	"Claude Code sign-in expired and could not be renewed automatically. Run `claude` in a terminal once to renew it.";
+	"Claude Code sign-in expired and could not be renewed automatically. Send a message in Claude Code to renew it.";
 
 /** A token this close to expiry is treated as expired. */
 const EXPIRY_MARGIN_MS = 60_000;
@@ -91,7 +91,9 @@ interface ClaudeProjectEvent {
 
 export class ClaudeProvider {
 	async getStatus(): Promise<ProviderStatus> {
-		if (!vscode.extensions.getExtension(EXTENSION_ID)) {
+		const extension = vscode.extensions.getExtension(EXTENSION_ID);
+
+		if (!extension) {
 			return notAvailable();
 		}
 
@@ -104,7 +106,9 @@ export class ClaudeProvider {
 		// An expired token is rejected by the usage endpoint (often as HTTP 429,
 		// which reads as an endless rate limit): renew it first, and never send it.
 		if (isExpired(credential)) {
-			if (await refreshClaudeToken()) credential = await this.resolveCredential();
+			if (await refreshClaudeToken(findClaudeCli(extension.extensionPath))) {
+				credential = await this.resolveCredential();
+			}
 
 			if (credential === undefined || isExpired(credential)) {
 				return { available: true, authenticated: true, budget: null, error: EXPIRED_TOKEN_MESSAGE };

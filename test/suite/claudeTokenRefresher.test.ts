@@ -3,8 +3,11 @@ import * as sinon from "sinon";
 import { stubForSource } from "./stubs";
 import { EventEmitter, PassThrough } from "stream";
 import childProcess = require("child_process");
+import fs = require("fs");
+import * as path from "path";
 import {
 	REFRESH_COOLDOWN_MS,
+	findClaudeCli,
 	refreshClaudeToken,
 	resetRefreshCooldown,
 } from "../../src/claudeTokenRefresher";
@@ -43,6 +46,23 @@ suite("claudeTokenRefresher", () => {
 		clock = undefined;
 		sinon.restore();
 		process.env = { ...savedEnv };
+	});
+
+	test("finds the CLI bundled with the Claude Code extension, ahead of one on PATH", () => {
+		const name = process.platform === "win32" ? "claude.exe" : "claude";
+		const bundled = path.join("/ext", "resources", "native-binary", name);
+		const onPath = path.join("/some/bin", name);
+		let present = [bundled, onPath];
+		process.env.PATH = "/some/bin";
+		stubForSource(fs, "accessSync").callsFake((file: string) => {
+			if (!present.includes(file)) throw new Error("ENOENT");
+		});
+
+		assert.strictEqual(findClaudeCli("/ext"), bundled);
+		present = [onPath];
+		assert.strictEqual(findClaudeCli("/ext"), onPath, "older extension without a bundled CLI");
+		present = [];
+		assert.strictEqual(findClaudeCli("/ext"), undefined);
 	});
 
 	test("asks the CLI to initialize, without the alternate auth env, and resolves on success", async () => {

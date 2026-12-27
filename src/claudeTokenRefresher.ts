@@ -40,13 +40,16 @@ export function resetRefreshCooldown(): void {
 }
 
 /**
- * Where the `claude` CLI is, or undefined. VS Code started from the Dock does
+ * Where the `claude` CLI is, or undefined. The one bundled with the Claude Code
+ * extension (installed at `extensionPath`) comes first: it is there even when
+ * the CLI was never installed separately. VS Code started from the Dock does
  * not get the login shell's PATH, so the usual install locations are tried too.
  */
-export function findClaudeCli(): string | undefined {
+export function findClaudeCli(extensionPath?: string): string | undefined {
 	const name = process.platform === "win32" ? "claude.exe" : "claude";
 	const home = os.homedir();
 	const dirs = [
+		...(extensionPath ? [path.join(extensionPath, "resources", "native-binary")] : []),
 		...(process.env.PATH ?? "").split(path.delimiter).filter(Boolean),
 		path.join(home, ".local", "bin"),
 		path.join(home, ".claude", "local"),

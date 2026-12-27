@@ -1,0 +1,3 @@
+kind: Bug Fixes
+body: Renew an expired Claude Code sign-in with the `claude` CLI bundled in the Claude Code extension, so it no longer fails on first load when the CLI is not installed separately
+time: 2026-12-27T09:45:00.000000-06:00
