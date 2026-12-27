@@ -1,5 +1,6 @@
 import * as assert from "assert";
 import * as vscode from "vscode";
+import * as path from "path";
 import * as sinon from "sinon";
 import { stubForSource } from "./stubs";
 import childProcess = require("child_process");
@@ -291,6 +292,22 @@ suite("ClaudeProvider", () => {
 
 		assert.strictEqual(status.error, REJECTED_TOKEN_MESSAGE);
 		assert.strictEqual(writeFileSyncStub.callCount, 0, "a failure is not cached as empty usage");
+	});
+
+	test("reads the credentials file from CLAUDE_CONFIG_DIR when set", async () => {
+		const saved = process.env.CLAUDE_CONFIG_DIR;
+		process.env.CLAUDE_CONFIG_DIR = path.join("/custom", "claude");
+
+		try {
+			readFileSyncStub.throws(new Error("ENOENT"));
+			readFileSyncStub.withArgs(path.join("/custom", "claude", ".credentials.json"), "utf8")
+				.returns(JSON.stringify({ apiKey: "sk-ant-api03-custom" }));
+
+			assert.strictEqual(await provider.resolveToken(), "sk-ant-api03-custom");
+		} finally {
+			if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+			else process.env.CLAUDE_CONFIG_DIR = saved;
+		}
 	});
 
 	// -------------------------------------------------------------------------

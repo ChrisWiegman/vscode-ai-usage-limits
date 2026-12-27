@@ -19,6 +19,7 @@ import { spawn } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import { claudeConfigDir } from "./claudePaths";
 
 /** How long to wait for the CLI to answer before giving up. */
 export const REFRESH_TIMEOUT_MS = 30_000;
@@ -52,7 +53,7 @@ export function findClaudeCli(extensionPath?: string): string | undefined {
 		...(extensionPath ? [path.join(extensionPath, "resources", "native-binary")] : []),
 		...(process.env.PATH ?? "").split(path.delimiter).filter(Boolean),
 		path.join(home, ".local", "bin"),
-		path.join(home, ".claude", "local"),
+		path.join(claudeConfigDir(), "local"),
 		"/opt/homebrew/bin",
 		"/usr/local/bin",
 	];

@@ -53,7 +53,7 @@ Clicking a status bar item opens the corresponding usage/settings page in your b
 
 1. On startup the extension checks whether `anthropic.claude-code` and/or `openai.chatgpt` are installed.
 2. For each installed extension it reads credentials from the same on-disk or keychain locations that extension uses:
-   - **Claude Code**: reads the macOS Keychain entry for service `"Claude Code-credentials"` (account = `$USER`). Falls back to `~/.claude/.credentials.json` on non-macOS systems or if the keychain is unavailable.
+   - **Claude Code**: reads the macOS Keychain entry for service `"Claude Code-credentials"` (account = `$USER`). Falls back to `~/.claude/.credentials.json` (or `$CLAUDE_CONFIG_DIR/.credentials.json`) on non-macOS systems or if the keychain is unavailable.
    - **Codex / ChatGPT**: reads `~/.codex/auth.json` (or `$CODEX_HOME/auth.json`).
 3. The extension resolves usage data from the most reliable source available:
    - **Claude API key auth**: `GET https://api.anthropic.com/v1/usage` with `start_time` / `end_time`
@@ -144,6 +144,7 @@ src/
   types.ts              Shared TypeScript interfaces
   statusBarManager.ts   Creates and updates the two status bar items
   fetchWithRetry.ts     Fetch wrapper with retry/back-off logic
+  claudePaths.ts        Locates Claude Code's configuration directory
   claudeTokenRefresher.ts  Renews an expired Claude Code token through the `claude` CLI
   sharedCache.ts        In-memory cache keyed by token hash
   providers/

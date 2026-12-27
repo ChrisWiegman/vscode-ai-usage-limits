@@ -7,7 +7,8 @@
  *  1. macOS Keychain – service "Claude Code-credentials", account = $USER
  *     The value is a JSON blob with a `claudeAiOauth.accessToken` field
  *     (OAuth token) or an `apiKey` field (direct Anthropic API key).
- *  2. File fallback  – ~/.claude/.credentials.json (same JSON structure).
+ *  2. File fallback  – ~/.claude/.credentials.json (same JSON structure), or
+ *     the same file in $CLAUDE_CONFIG_DIR.
  *
  * The resolved token is then used as a Bearer token (OAuth) or x-api-key
  * header (API key starting with "sk-ant-api") to call Anthropic's usage API.
@@ -22,6 +23,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
+import { claudeConfigDir } from "../claudePaths";
 import { findClaudeCli, refreshClaudeToken } from "../claudeTokenRefresher";
 import { RateLimitError, fetchWithRetry } from "../fetchWithRetry";
 import { getRateLimitBackoff, readCache, tokenKey, writeCache, writeRateLimitBackoff } from "../sharedCache";
@@ -168,8 +170,8 @@ export class ClaudeProvider {
 			}
 		}
 
-		// 2. File-based fallback: ~/.claude/.credentials.json
-		const credFile = path.join(os.homedir(), ".claude", ".credentials.json");
+		// 2. File-based fallback
+		const credFile = path.join(claudeConfigDir(), ".credentials.json");
 
 		try {
 			const raw = fs.readFileSync(credFile, "utf8");
@@ -283,7 +285,7 @@ export class ClaudeProvider {
 		oneWeekAgo: Date,
 		now: Date,
 	): BudgetInfo | null {
-		const projectRoot = path.join(os.homedir(), ".claude", "projects");
+		const projectRoot = path.join(claudeConfigDir(), "projects");
 
 		if (!fs.existsSync(projectRoot)) return null;
 
