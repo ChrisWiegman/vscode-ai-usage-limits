@@ -89,7 +89,9 @@ interface ClaudeProjectUsage {
 
 interface ClaudeProjectEvent {
 	timestamp?: string;
+	requestId?: string;
 	message?: {
+		id?: string;
 		role?: string;
 		usage?: ClaudeProjectUsage;
 	};
@@ -298,6 +300,9 @@ export class ClaudeProvider {
 		let oneWeekCost = 0;
 		let sawUsage = false;
 
+		// Shared by all files: a resumed session repeats earlier messages in its own.
+		const seen = new Set<string>();
+
 		for (const file of files) {
 			let raw: string;
 
@@ -307,7 +312,7 @@ export class ClaudeProvider {
 				continue;
 			}
 
-			const parsed = estimateClaudeUsageFromJsonl(raw, fiveHoursAgo, oneWeekAgo, now);
+			const parsed = estimateClaudeUsageFromJsonl(raw, fiveHoursAgo, oneWeekAgo, now, seen);
 
 			fiveHourCost += parsed.fiveHour;
 			oneWeekCost += parsed.oneWeek;
@@ -473,11 +478,17 @@ function collectJsonlFiles(root: string): string[] {
 	return files;
 }
 
+/**
+ * Sums the estimated cost of the responses in a session file. Claude Code writes
+ * one line per content block, each with the usage of the whole response, so
+ * responses already in `seen` are skipped (and new ones added to it).
+ */
 export function estimateClaudeUsageFromJsonl(
 	raw: string,
 	fiveHourStart: Date,
 	oneWeekStart: Date,
 	end: Date,
+	seen = new Set<string>(),
 ): { fiveHour: number; oneWeek: number; sawUsage: boolean } {
 	const lines = raw.split("\n").filter(Boolean);
 
@@ -502,6 +513,14 @@ export function estimateClaudeUsageFromJsonl(
 
 		if (Number.isNaN(ts.getTime()) || ts > end || ts < oneWeekStart) {
 			continue;
+		}
+
+		if (event.message.id) {
+			const id = `${event.message.id}:${event.requestId ?? ""}`;
+
+			if (seen.has(id)) continue;
+
+			seen.add(id);
 		}
 
 		const usage = event.message.usage;

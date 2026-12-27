@@ -526,6 +526,23 @@ suite("estimateClaudeUsageFromJsonl", () => {
 		assert.ok(Math.abs(result.oneWeek - 0.9) < 0.0001);
 	});
 
+	test("counts a response once, though it has one line per content block and may be in several files", () => {
+		const end = new Date("2026-02-22T12:00:00.000Z");
+		const start = new Date("2026-02-15T12:00:00.000Z");
+		const line = (id: string) => JSON.stringify({
+			timestamp: "2026-02-22T11:00:00.000Z",
+			requestId: `req_${id}`,
+			message: { id: `msg_${id}`, role: "assistant", usage: { input_tokens: 1_000_000 } },
+		});
+		const seen = new Set<string>();
+
+		const first = estimateClaudeUsageFromJsonl([line("a"), line("a"), line("b")].join("\n"), start, start, end, seen);
+		const resumed = estimateClaudeUsageFromJsonl(line("a"), start, start, end, seen);
+
+		assert.ok(Math.abs(first.oneWeek - 6) < 0.0001);
+		assert.strictEqual(resumed.oneWeek, 0);
+	});
+
 	test("returns sawUsage=false when no valid assistant usage exists", () => {
 		const end = new Date("2026-02-22T12:00:00.000Z");
 		const fiveHourStart = new Date("2026-02-22T07:00:00.000Z");
