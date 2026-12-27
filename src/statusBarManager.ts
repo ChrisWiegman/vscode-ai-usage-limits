@@ -276,9 +276,14 @@ function withLastKnownBudget(status: ProviderStatus, previous: ProviderStatus | 
 function formatRefreshInfo(last: Date | undefined, next: Date | undefined): string {
 	if (!last) return "";
 
+	const isToday = last.toDateString() === new Date().toDateString();
 	const nextText = next ? ` · Next refresh: ${formatClock(next)}` : "";
 
-	return `*Updated: ${formatClock(last)}${nextText}*\n\n`;
+	return `*Updated: ${isToday ? formatClock(last) : formatDateTime(last)}${nextText}*\n\n`;
+}
+
+function formatDateTime(date: Date): string {
+	return `${MONTHS[date.getMonth()]} ${date.getDate()} at ${formatClock(date)}`;
 }
 
 function formatClock(date: Date): string {
@@ -349,9 +354,5 @@ function formatResetTime(resetsAt: Date | undefined): string {
 		}
 	}
 
-	const month = MONTHS[resetsAt.getMonth()];
-	const day = resetsAt.getDate();
-	const absolute = `${month} ${day} at ${formatClock(resetsAt)}`;
-
-	return `**Resets:** ${absolute} (${relative})\n\n`;
+	return `**Resets:** ${formatDateTime(resetsAt)} (${relative})\n\n`;
 }

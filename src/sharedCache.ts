@@ -44,6 +44,8 @@ interface SerializedBudget {
 	fiveHour: SerializedPeriod | null;
 	oneWeek: SerializedPeriod | null;
 	monthlySpend?: MonthlySpend;
+	/** When the data was recorded, if that was before it was cached. */
+	fetchedAt?: string;
 }
 
 interface CacheEntry {
@@ -96,7 +98,7 @@ export function readCache(key: string): BudgetInfo | null {
 			if (reset !== undefined && reset > fetchedAt.getTime() && reset <= now) return null;
 		}
 
-		return { ...budget, fetchedAt };
+		return { fetchedAt, ...budget };
 	} catch {
 		return null;
 	}
@@ -219,14 +221,18 @@ function serializeBudget(b: BudgetInfo): SerializedBudget {
 		fiveHour: b.fiveHour ? serializePeriod(b.fiveHour) : null,
 		oneWeek: b.oneWeek ? serializePeriod(b.oneWeek) : null,
 		monthlySpend: b.monthlySpend,
+		fetchedAt: b.fetchedAt?.toISOString(),
 	};
 }
 
 function deserializeBudget(b: SerializedBudget): BudgetInfo {
+	const recordedAt = new Date(b.fetchedAt ?? NaN);
+
 	return {
 		fiveHour: b.fiveHour === null ? null : deserializePeriod(b.fiveHour),
 		oneWeek: b.oneWeek === null ? null : deserializePeriod(b.oneWeek),
 		...(b.monthlySpend && { monthlySpend: deserializeSpend(b.monthlySpend) }),
+		...(!Number.isNaN(recordedAt.getTime()) && { fetchedAt: recordedAt }),
 	};
 }
 

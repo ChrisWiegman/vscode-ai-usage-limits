@@ -275,7 +275,7 @@ suite("StatusBarManager", () => {
 		manager.setRefreshInfo(new Date(2026, 0, 1, 15, 4), new Date(2026, 0, 1, 15, 9));
 		manager.updateClaude(percentStatus(new Date(2026, 0, 1, 15, 1), minutesFromNow(60)));
 		const tooltip = tooltipValue(item.tooltip);
-		assert.ok(tooltip.includes("Updated: 3:01 PM · Next refresh: 3:09 PM"), tooltip);
+		assert.ok(tooltip.includes("Updated: Jan 1 at 3:01 PM · Next refresh: 3:09 PM"), tooltip);
 	});
 
 	// -------------------------------------------------------------------------

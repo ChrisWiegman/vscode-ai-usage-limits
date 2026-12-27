@@ -54,6 +54,16 @@ suite("sharedCache", () => {
 		assert.strictEqual(readCache("somekey"), null);
 	});
 
+	test("keeps the time the data was recorded apart from the time it was cached", () => {
+		const recordedAt = new Date(Date.now() - 3 * 60 * 60 * 1000);
+		readFileSyncStub.throws(new Error("ENOENT"));
+		writeCache("mykey", { fiveHour: null, oneWeek: null, fetchedAt: recordedAt });
+		readFileSyncStub.resetBehavior();
+		readFileSyncStub.returns(writeFileSyncStub.firstCall.args[1]);
+
+		assert.deepStrictEqual(readCache("mykey")!.fetchedAt, recordedAt);
+	});
+
 	test("ignores malformed budgets before they reach the status bar", () => {
 		const fetchedAt = new Date().toISOString();
 

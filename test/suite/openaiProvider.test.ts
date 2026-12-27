@@ -163,7 +163,9 @@ suite("OpenAIProvider", () => {
 		stubForSource(fs, "statSync").returns({ mtimeMs: Date.now() });
 		readFileSyncStub.returns(rollout({ primary: { used_percent: 33, window_minutes: 300 } }));
 
-		assert.strictEqual((await provider.fetchBudget("eyJ.fake.jwt", "/fake/codex")).fiveHour?.used, 33);
+		const budget = await provider.fetchBudget("eyJ.fake.jwt", "/fake/codex");
+		assert.strictEqual(budget.fiveHour?.used, 33);
+		assert.ok(Math.abs(Date.now() - 60_000 - budget.fetchedAt!.getTime()) < 5_000, "dated when Codex recorded it");
 	});
 
 	test("looks past a newer session that has no rate limits yet", async () => {

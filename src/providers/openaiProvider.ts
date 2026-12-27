@@ -151,7 +151,7 @@ export class OpenAIProvider {
 
 			writeCache(key, budget);
 
-			return { ...budget, fetchedAt: new Date() };
+			return { fetchedAt: new Date(), ...budget };
 		} catch (err) {
 			if (err instanceof RateLimitError) {
 				const until = err.retryAfter ?? new Date(Date.now() + 5 * 60 * 1000);
@@ -423,7 +423,8 @@ export function parseCodexRateLimitsFromRollout(raw: string, fallbackTimestamp?:
 
 			if (!windows.some((window) => typeof window?.window_minutes === "number")) continue;
 
-			const budget = toBudget(windows, parseEventTimestamp(event.timestamp) ?? fallbackTimestamp);
+			const takenAt = parseEventTimestamp(event.timestamp) ?? fallbackTimestamp;
+			const budget = { ...toBudget(windows, takenAt), ...(takenAt && { fetchedAt: takenAt }) };
 
 			if (!snapshot.limit_id || snapshot.limit_id === "codex") return budget;
 
