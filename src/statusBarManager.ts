@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { BudgetInfo, ProviderStatus, UsagePeriod } from "./types";
+import { BudgetInfo, MonthlySpend, ProviderStatus, UsagePeriod } from "./types";
 
 const DOLLAR = "$";
 const CLAUDE_ICON = "✳";
@@ -143,6 +143,13 @@ export class StatusBarManager implements vscode.Disposable {
 			parts.push(`7d: ${this.formatCompact(status.budget.oneWeek)}`);
 		}
 
+		const spend = status.budget.monthlySpend;
+
+		// Next to the 5h/7d windows, extra usage only matters once there is some.
+		if (spend && (spend.used > 0 || !hasWindows(status.budget))) {
+			parts.push(`mo: ${formatSpendCompact(spend)}`);
+		}
+
 		if (status.error) {
 			parts.push("⚠");
 		}
@@ -182,12 +189,21 @@ export class StatusBarManager implements vscode.Disposable {
 
 		md.appendMarkdown(`### ${label} Usage\n\n`);
 
+		const spend = status.budget.monthlySpend;
+
+		if (spend) {
+			md.appendMarkdown(`**Monthly spend:** ${escapeMarkdown(formatSpendDetailed(spend))}\n\n`);
+		}
+
+		// Accounts billed only by amount do not have the windows at all.
+		const showMissingWindows = !spend || hasWindows(status.budget);
+
 		if (status.budget.fiveHour !== null) {
 			const value = this.formatDetailed(status.budget.fiveHour);
 			const reset = formatResetTime(status.budget.fiveHour.resetsAt);
 
 			md.appendMarkdown(`**Last 5 hours:** ${value}\n\n${reset}`);
-		} else {
+		} else if (showMissingWindows) {
 			md.appendMarkdown("**Last 5 hours:** unavailable\n\n");
 		}
 
@@ -196,7 +212,7 @@ export class StatusBarManager implements vscode.Disposable {
 			const reset = formatResetTime(status.budget.oneWeek.resetsAt);
 
 			md.appendMarkdown(`**Last 7 days:** ${value}\n\n${reset}`);
-		} else {
+		} else if (showMissingWindows) {
 			md.appendMarkdown("**Last 7 days:** unavailable\n\n");
 		}
 
@@ -248,6 +264,7 @@ function withLastKnownBudget(status: ProviderStatus, previous: ProviderStatus | 
 	const budget: BudgetInfo = {
 		fiveHour: current(last.fiveHour),
 		oneWeek: current(last.oneWeek),
+		...(last.monthlySpend && { monthlySpend: last.monthlySpend }),
 		fetchedAt: last.fetchedAt,
 	};
 	const carried = { ...status, budget };
@@ -272,7 +289,33 @@ function formatClock(date: Date): string {
 }
 
 function hasUsableBudget(status: ProviderStatus): boolean {
-	return Boolean(status.budget && (status.budget.fiveHour !== null || status.budget.oneWeek !== null));
+	return Boolean(status.budget && (hasWindows(status.budget) || status.budget.monthlySpend));
+}
+
+function hasWindows(budget: BudgetInfo): boolean {
+	return budget.fiveHour !== null || budget.oneWeek !== null;
+}
+
+function formatSpendCompact(spend: MonthlySpend): string {
+	return spend.limit === null ? formatAmount(spend.used, spend.currency) : `${spendPercent(spend.used, spend.limit).toFixed(0)}%`;
+}
+
+function formatSpendDetailed({ used, limit, currency }: MonthlySpend): string {
+	if (limit === null) return `${formatAmount(used, currency)} (no limit)`;
+
+	const left = formatAmount(Math.max(0, limit - used), currency);
+
+	return `${formatAmount(used, currency)} of ${formatAmount(limit, currency)} (${spendPercent(used, limit).toFixed(1)}%), ${left} left`;
+}
+
+function spendPercent(used: number, limit: number): number {
+	return limit > 0 ? (used / limit) * 100 : 100;
+}
+
+function formatAmount(amount: number, currency: string): string {
+	return currency === "credits"
+		? `${amount.toLocaleString("en-US", { maximumFractionDigits: 2 })} credits`
+		: amount.toLocaleString("en-US", { style: "currency", currency });
 }
 
 function escapeMarkdown(text: string): string {

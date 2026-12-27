@@ -227,6 +227,40 @@ suite("StatusBarManager", () => {
 		assert.ok(tooltip.includes("rate limited") && tooltip.includes("last known usage"), tooltip);
 	});
 
+	test("shows the monthly spend of an account without windows, also after a failed refresh", () => {
+		manager.updateClaude({
+			available: true,
+			authenticated: true,
+			error: null,
+			budget: {
+				fiveHour: null,
+				oneWeek: null,
+				monthlySpend: { used: 1310, limit: 2000, currency: "USD" },
+				fetchedAt: minutesFromNow(-1),
+			},
+		});
+		assert.strictEqual(item.text, "✳ mo: 66%");
+		const tooltip = tooltipValue(item.tooltip).replace(/\\/g, "");
+		assert.ok(tooltip.includes("$1,310.00 of $2,000.00 (65.5%), $690.00 left"), tooltip);
+		assert.ok(!tooltip.includes("unavailable"), tooltip);
+
+		manager.updateClaude(failure);
+		assert.strictEqual(item.text, "✳ mo: 66% ⚠");
+	});
+
+	test("shows the amount when there is no limit, and leaves out unused extra usage next to the windows", () => {
+		const status = percentStatus(minutesFromNow(-1), minutesFromNow(60));
+		const update = (used: number) => manager.updateClaude({
+			...status,
+			budget: { ...status.budget!, monthlySpend: { used, limit: null, currency: "USD" } },
+		});
+
+		update(12.5);
+		assert.strictEqual(item.text, "✳ 5h: 40% 7d: 7% mo: $12.50");
+		update(0);
+		assert.strictEqual(item.text, "✳ 5h: 40% 7d: 7%");
+	});
+
 	test("does not keep a window that has reset, or usage older than an hour", () => {
 		manager.updateClaude(percentStatus(minutesFromNow(-10), minutesFromNow(-1)));
 		manager.updateClaude(failure);

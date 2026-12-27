@@ -119,6 +119,26 @@ suite("sharedCache", () => {
 		assert.deepStrictEqual(result!.fiveHour!.resetsAt, new Date(resetsAt));
 	});
 
+	test("keeps the monthly spend, and rejects a malformed one", () => {
+		const read = (monthlySpend: unknown) => {
+			readFileSyncStub.returns(JSON.stringify({
+				mykey: { fetchedAt: new Date().toISOString(), budget: { fiveHour: null, oneWeek: null, monthlySpend } },
+			}));
+
+			return readCache("mykey");
+		};
+		const spend = { used: 123.45, limit: 500, currency: "USD" };
+
+		assert.deepStrictEqual(read(spend)!.monthlySpend, spend);
+		assert.strictEqual(read({ ...spend, used: "1" }), null);
+		assert.strictEqual(read({ ...spend, currency: "dollars" }), null);
+
+		readFileSyncStub.throws(new Error("ENOENT"));
+		writeCache("mykey", { fiveHour: null, oneWeek: null, monthlySpend: spend });
+		const [, written] = writeFileSyncStub.firstCall.args as [string, string];
+		assert.deepStrictEqual(JSON.parse(written).mykey.budget.monthlySpend, spend);
+	});
+
 	test("returns empty BudgetInfo (not null) for a fresh cache hit with null periods", () => {
 		const file = {
 			mykey: {

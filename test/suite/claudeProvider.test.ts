@@ -188,6 +188,37 @@ suite("ClaudeProvider", () => {
 		assert.strictEqual(budget.oneWeek!.resetsAt, undefined);
 	});
 
+	test("reads the monthly spend of an Enterprise account without 5h/7d windows", async () => {
+		fetchStub.resolves(fakeResponse({
+			five_hour: null,
+			seven_day: null,
+			extra_usage: { is_enabled: true, monthly_limit: 50000, used_credits: 12345, utilization: 24.69 },
+		}));
+
+		const budget = await provider.fetchBudget("sk-ant-oat01-test");
+		assert.strictEqual(budget.fiveHour, null);
+		assert.strictEqual(budget.oneWeek, null);
+		assert.deepStrictEqual(budget.monthlySpend, { used: 123.45, limit: 500, currency: "USD" });
+	});
+
+	const spendCases: Array<[string, unknown, unknown]> = [
+		["no limit", { is_enabled: true, monthly_limit: null, used_credits: 250 }, { used: 2.5, limit: null, currency: "USD" }],
+		["currency without cents", { is_enabled: true, monthly_limit: 9000, used_credits: 300, currency: "jpy" }, { used: 300, limit: 9000, currency: "JPY" }],
+		["credits", { is_enabled: true, monthly_limit: 1000, used_credits: 500, shows_credits: true }, { used: 5, limit: 10, currency: "credits" }],
+		["turned off by reaching the limit", { is_enabled: false, monthly_limit: 1000, used_credits: 1000, disabled_reason: "org_spend_cap_reached" }, { used: 10, limit: 10, currency: "USD" }],
+		["turned off", { is_enabled: false, monthly_limit: null, used_credits: null }, undefined],
+		["turned off with earlier spend", { is_enabled: false, monthly_limit: 1000, used_credits: 200 }, undefined],
+		["null", null, undefined],
+	];
+
+	for (const [name, extra, expected] of spendCases) {
+		test(`monthly spend: ${name}`, async () => {
+			fetchStub.resolves(fakeResponse({ five_hour: { utilization: 1 }, extra_usage: extra }));
+
+			assert.deepStrictEqual((await provider.fetchBudget("sk-ant-oat01-test")).monthlySpend, expected);
+		});
+	}
+
 	test("treats utilization of 1 as 1% not 100% (regression: normalization bug)", async () => {
 		fetchStub.resolves(fakeResponse({
 			five_hour: { utilization: 1 },

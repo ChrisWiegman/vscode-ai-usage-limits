@@ -13,11 +13,26 @@ export interface UsagePeriod {
 }
 
 /**
+ * Spending so far this month, on accounts billed by usage (such as Claude
+ * Enterprise) or with paid extra usage turned on.
+ */
+export interface MonthlySpend {
+	/** Amount spent, in whole units of `currency` (dollars, not cents). */
+	used: number;
+	/** The spending limit in the same unit, or null if none is set. */
+	limit: number | null;
+	/** ISO 4217 code, or "credits" for accounts that are billed in credits. */
+	currency: string;
+}
+
+/**
  * Budget information returned by a provider.
  */
 export interface BudgetInfo {
 	fiveHour: UsagePeriod | null;
 	oneWeek: UsagePeriod | null;
+	/** Absent when the account has no monthly spending to report. */
+	monthlySpend?: MonthlySpend;
 	/** When this data was fetched from its source (not when it was read from the cache). */
 	fetchedAt?: Date;
 }

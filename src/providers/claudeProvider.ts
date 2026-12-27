@@ -28,7 +28,7 @@ import { ClaudeUsage, estimateClaudeCost } from "../claudePricing";
 import { findClaudeCli, refreshClaudeToken } from "../claudeTokenRefresher";
 import { RateLimitError, fetchWithRetry } from "../fetchWithRetry";
 import { getRateLimitBackoff, readCache, tokenKey, writeCache, writeRateLimitBackoff } from "../sharedCache";
-import { BudgetInfo, ProviderStatus, UsagePeriod } from "../types";
+import { BudgetInfo, MonthlySpend, ProviderStatus, UsagePeriod } from "../types";
 
 const EXTENSION_ID = "anthropic.claude-code";
 const API_BASE = "https://api.anthropic.com";
@@ -76,9 +76,28 @@ interface ClaudeOAuthUsageWindow {
 	resets_at?: string;
 }
 
+/**
+ * Usage billed by amount. For Enterprise accounts without 5h/7d windows this is
+ * the only meter. The endpoint is undocumented; the fields and their units are
+ * those that the Claude Code extension's own usage view relies on.
+ */
+interface ClaudeOAuthExtraUsage {
+	is_enabled?: boolean;
+	/** In minor units (cents); null when there is no limit. */
+	monthly_limit?: number | null;
+	/** In minor units (cents). */
+	used_credits?: number | null;
+	currency?: string | null;
+	/** The amounts are hundredths of a credit rather than money. */
+	shows_credits?: boolean;
+	spend_limit_reached?: boolean;
+	disabled_reason?: string | null;
+}
+
 interface ClaudeOAuthUsageResponse {
-	five_hour?: ClaudeOAuthUsageWindow;
-	seven_day?: ClaudeOAuthUsageWindow;
+	five_hour?: ClaudeOAuthUsageWindow | null;
+	seven_day?: ClaudeOAuthUsageWindow | null;
+	extra_usage?: ClaudeOAuthExtraUsage | null;
 }
 
 interface ClaudeProjectEvent {
@@ -275,7 +294,9 @@ export class ClaudeProvider {
 		const fiveHour = extractOAuthUsagePeriod(data.five_hour);
 		const oneWeek = extractOAuthUsagePeriod(data.seven_day);
 
-		return { fiveHour, oneWeek };
+		const monthlySpend = extractMonthlySpend(data.extra_usage);
+
+		return { fiveHour, oneWeek, ...(monthlySpend && { monthlySpend }) };
 	}
 
 	private async readBudgetFromClaudeProjects(
@@ -424,7 +445,7 @@ function extractAnthropicCost(data: AnthropicUsageResponse): number {
 	return 0;
 }
 
-function extractOAuthUsagePeriod(window: ClaudeOAuthUsageWindow | undefined): UsagePeriod | null {
+function extractOAuthUsagePeriod(window: ClaudeOAuthUsageWindow | null | undefined): UsagePeriod | null {
 	if (!window || typeof window.utilization !== "number") {
 		return null;
 	}
@@ -440,6 +461,29 @@ function extractOAuthUsagePeriod(window: ClaudeOAuthUsageWindow | undefined): Us
 	}
 
 	return period;
+}
+
+/** Currencies without a minor unit: their amounts are not in hundredths. */
+const ZERO_DECIMAL_CURRENCIES = new Set(["JPY", "KRW", "VND"]);
+
+function extractMonthlySpend(extra: ClaudeOAuthExtraUsage | null | undefined): MonthlySpend | undefined {
+	if (!extra || typeof extra.used_credits !== "number") return undefined;
+
+	const limit = typeof extra.monthly_limit === "number" ? extra.monthly_limit : null;
+
+	// Reaching the limit can turn extra usage off, which is no time to hide it.
+	const limitReached = limit !== null &&
+		(extra.spend_limit_reached === true || extra.disabled_reason === "org_spend_cap_reached");
+
+	if (!extra.is_enabled && !limitReached) return undefined;
+
+	const currency = extra.shows_credits ? "credits" : (extra.currency ?? "USD").toUpperCase();
+
+	if (currency !== "credits" && !/^[A-Z]{3}$/.test(currency)) return undefined;
+
+	const divisor = ZERO_DECIMAL_CURRENCIES.has(currency) ? 1 : 100;
+
+	return { used: extra.used_credits / divisor, limit: limit === null ? null : limit / divisor, currency };
 }
 
 /** Session files under `root` written since `since` (older ones hold no usage of interest). */

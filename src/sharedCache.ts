@@ -15,7 +15,7 @@ import * as crypto from "crypto";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import { BudgetInfo, UsagePeriod } from "./types";
+import { BudgetInfo, MonthlySpend, UsagePeriod } from "./types";
 
 /** How long a cached result is considered fresh. Must stay shorter than the
  *  5-minute poll interval: an entry is written a moment after its poll started,
@@ -43,6 +43,7 @@ interface SerializedPeriod {
 interface SerializedBudget {
 	fiveHour: SerializedPeriod | null;
 	oneWeek: SerializedPeriod | null;
+	monthlySpend?: MonthlySpend;
 }
 
 interface CacheEntry {
@@ -217,6 +218,7 @@ function serializeBudget(b: BudgetInfo): SerializedBudget {
 	return {
 		fiveHour: b.fiveHour ? serializePeriod(b.fiveHour) : null,
 		oneWeek: b.oneWeek ? serializePeriod(b.oneWeek) : null,
+		monthlySpend: b.monthlySpend,
 	};
 }
 
@@ -224,5 +226,15 @@ function deserializeBudget(b: SerializedBudget): BudgetInfo {
 	return {
 		fiveHour: b.fiveHour === null ? null : deserializePeriod(b.fiveHour),
 		oneWeek: b.oneWeek === null ? null : deserializePeriod(b.oneWeek),
+		...(b.monthlySpend && { monthlySpend: deserializeSpend(b.monthlySpend) }),
 	};
+}
+
+function deserializeSpend({ used, limit, currency }: MonthlySpend): MonthlySpend {
+	if (!Number.isFinite(used) || (limit !== null && !Number.isFinite(limit)) ||
+		typeof currency !== "string" || !/^([A-Z]{3}|credits)$/.test(currency)) {
+		throw new Error("Invalid cached monthly spend");
+	}
+
+	return { used, limit, currency };
 }
