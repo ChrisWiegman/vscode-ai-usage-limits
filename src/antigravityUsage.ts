@@ -55,6 +55,8 @@ export function findAgyCli(): string | undefined {
 
 	return dirs.map((dir) => path.join(dir, name)).find((candidate) => {
 		try {
+			if (!fs.statSync(candidate).isFile()) return false;
+
 			fs.accessSync(candidate, fs.constants.X_OK);
 
 			return true;

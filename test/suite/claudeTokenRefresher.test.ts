@@ -53,14 +53,23 @@ suite("claudeTokenRefresher", () => {
 		const bundled = path.join("/ext", "resources", "native-binary", name);
 		const onPath = path.join("/some/bin", name);
 		let present = [bundled, onPath];
+		let dirs: string[] = [];
 		process.env.PATH = "/some/bin";
-		stubForSource(fs, "accessSync").callsFake((file: string) => {
+		stubForSource(fs, "statSync").callsFake((file: string) => {
+			if (dirs.includes(file)) return { isFile: () => false };
 			if (!present.includes(file)) throw new Error("ENOENT");
+			return { isFile: () => true };
+		});
+		stubForSource(fs, "accessSync").callsFake((file: string) => {
+			if (!present.includes(file) && !dirs.includes(file)) throw new Error("ENOENT");
 		});
 
 		assert.strictEqual(findClaudeCli("/ext"), bundled);
 		present = [onPath];
 		assert.strictEqual(findClaudeCli("/ext"), onPath, "older extension without a bundled CLI");
+		dirs = [bundled];
+		assert.strictEqual(findClaudeCli("/ext"), onPath, "skips directories with matching name");
+		dirs = [];
 		present = [];
 		assert.strictEqual(findClaudeCli("/ext"), undefined);
 	});

@@ -39,16 +39,24 @@ suite("codexRateLimits", () => {
 		sinon.restore();
 	});
 
-	test("finds the CLI bundled with the ChatGPT extension first", () => {
+	test("finds the CLI bundled with the ChatGPT extension first, skipping directories", () => {
 		const seen: string[] = [];
-		stubForSource(fs, "accessSync").callsFake((file: string) => {
+		let firstIsDir = false;
+		stubForSource(fs, "statSync").callsFake((file: string) => {
 			seen.push(file);
+			return { isFile: () => !(firstIsDir && seen.length === 1) };
 		});
+		stubForSource(fs, "accessSync");
 
 		const found = findCodexCli("/ext");
 
 		assert.ok(found!.startsWith(path.join("/ext", "bin")), found);
 		assert.strictEqual(seen.length, 1);
+
+		seen.length = 0;
+		firstIsDir = true;
+		const skipped = findCodexCli("/ext");
+		assert.ok(skipped && !skipped.startsWith(path.join("/ext", "bin")), skipped);
 	});
 
 	test("initializes, then reads the general limit and stops the CLI", async () => {

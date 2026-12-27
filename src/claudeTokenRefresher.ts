@@ -62,6 +62,8 @@ export function findClaudeCli(extensionPath?: string): string | undefined {
 		const candidate = path.join(dir, name);
 
 		try {
+			if (!fs.statSync(candidate).isFile()) continue;
+
 			fs.accessSync(candidate, fs.constants.X_OK);
 
 			return candidate;

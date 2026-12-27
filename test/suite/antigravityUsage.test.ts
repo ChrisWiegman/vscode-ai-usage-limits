@@ -39,11 +39,20 @@ suite("antigravityUsage", () => {
 		sinon.restore();
 	});
 
-	test("finds the CLI that the Antigravity extension downloaded first", () => {
+	test("finds the CLI that the Antigravity extension downloaded first, skipping directories", () => {
+		const name = process.platform === "win32" ? "agy.exe" : "agy";
+		const bundled = path.join(os.homedir(), ".gemini", "bin", name);
+		let bundledIsDir = false;
+		stubForSource(fs, "statSync").callsFake((file: string) => ({
+			isFile: () => !(bundledIsDir && file === bundled),
+		}));
 		stubForSource(fs, "accessSync");
 
-		const name = process.platform === "win32" ? "agy.exe" : "agy";
-		assert.strictEqual(findAgyCli(), path.join(os.homedir(), ".gemini", "bin", name));
+		assert.strictEqual(findAgyCli(), bundled);
+
+		bundledIsDir = true;
+		const fallback = findAgyCli();
+		assert.ok(fallback && fallback !== bundled, fallback);
 	});
 
 	test("turns what remains of the Gemini limits into what is used", () => {
