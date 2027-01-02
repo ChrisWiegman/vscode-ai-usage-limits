@@ -129,10 +129,10 @@ If you want to stop seeing that warning, run `Trusted Domains: Manage Trusted Do
 
 ### Cost Estimation
 
-Costs of API-key based accounts are estimated using hardcoded list pricing:
+Costs of API-key based accounts are estimated using hardcoded prices:
 
 - **Anthropic**: the [list price](https://platform.claude.com/docs/en/about-claude/pricing) of the model that each response came from, including cache reads and writes and fast mode. Unknown models are priced as Claude Sonnet 4 ($3 / 1M input, $15 / 1M output). The prices are in `src/claudePricing.ts`.
-- **OpenAI**: GPT-4o is assumed ($5 / 1M input, $15 / 1M output).
+- **OpenAI**: all usage is priced at the original GPT-4o rate ($5 / 1M input, $15 / 1M output), whichever model was used. Current prices differ per model, so treat this as a rough indication.
 
 Actual costs may differ, for example with negotiated pricing.
 
