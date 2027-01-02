@@ -29,7 +29,7 @@ import { claudeConfigDir } from "../claudePaths";
 import { ClaudeUsage, estimateClaudeCost } from "../claudePricing";
 import { findClaudeCli, otherWindowRenewalDeadline, refreshClaudeToken } from "../claudeTokenRefresher";
 import { RateLimitError, fetchWithRetry } from "../fetchWithRetry";
-import { getRateLimitBackoff, readCache, readLastKnown, tokenKey, writeCache, writeRateLimitBackoff } from "../sharedCache";
+import { DEFAULT_BACKOFF_MS, getRateLimitBackoff, readCache, readLastKnown, tokenKey, writeCache, writeRateLimitBackoff } from "../sharedCache";
 import { BudgetInfo, MonthlySpend, ProviderStatus, UsagePeriod } from "../types";
 
 const EXTENSION_ID = "anthropic.claude-code";
@@ -285,7 +285,7 @@ export class ClaudeProvider {
 			return { ...budget, fetchedAt: new Date() };
 		} catch (err) {
 			if (err instanceof RateLimitError) {
-				const until = err.retryAfter ?? new Date(Date.now() + 5 * 60 * 1000);
+				const until = err.retryAfter ?? new Date(Date.now() + DEFAULT_BACKOFF_MS);
 
 				writeRateLimitBackoff(key, until);
 			}

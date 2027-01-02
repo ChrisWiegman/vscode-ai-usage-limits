@@ -507,6 +507,19 @@ suite("ClaudeProvider", () => {
 	});
 
 	// -------------------------------------------------------------------------
+	// fetchBudget – failures
+	// -------------------------------------------------------------------------
+
+	test("asks again at the next poll after a rate limit without Retry-After", async () => {
+		fetchStub.rejects(new RateLimitError(null));
+		await assert.rejects(provider.fetchBudget("sk-ant-oat01-test"));
+
+		const { backoffUntil } = JSON.parse(writeFileSyncStub.firstCall.args[1] as string) as { backoffUntil: string };
+		const wait = new Date(backoffUntil).getTime() - Date.now();
+		assert.ok(wait > 4 * 60_000 && wait < 5 * 60_000 - 10_000, String(wait));
+	});
+
+	// -------------------------------------------------------------------------
 	// fetchBudget – shared cache
 	// -------------------------------------------------------------------------
 

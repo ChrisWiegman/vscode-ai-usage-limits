@@ -25,6 +25,10 @@ import { BudgetInfo, MonthlySpend, UsagePeriod } from "./types";
  *  would only be renewed on every second one. */
 export const CACHE_TTL_MS = 4.5 * 60 * 1000;
 
+/** How long to stop asking after a 429 that does not say so. Shorter than the
+ *  poll interval for the same reason. */
+export const DEFAULT_BACKOFF_MS = 4.5 * 60 * 1000;
+
 /** Files older than this are dropped on write. OAuth tokens rotate every few
  *  hours and each one gets its own key, so they would otherwise only pile up. */
 const ENTRY_MAX_AGE_MS = 24 * 60 * 60 * 1000;

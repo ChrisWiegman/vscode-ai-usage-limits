@@ -1,0 +1,3 @@
+kind: Bug Fixes
+body: "Try again at the next refresh after a rate limit, instead of sometimes only at the one after it"
+time: 2027-01-01T18:46:00.000000-06:00

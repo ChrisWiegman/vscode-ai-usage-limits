@@ -6,6 +6,7 @@ import * as sinon from "sinon";
 import { stubForSource } from "./stubs";
 import fs = require("fs");
 import codex = require("../../src/codexRateLimits");
+import { RateLimitError } from "../../src/fetchWithRetry";
 import {
 	OpenAIProvider,
 	collectDays,
@@ -200,6 +201,15 @@ suite("OpenAIProvider", () => {
 		const budget = await provider.fetchBudget("eyJ.fake.jwt");
 
 		assert.strictEqual(budget.fiveHour?.used, 64);
+	});
+
+	test("asks again at the next poll after a rate limit without Retry-After", async () => {
+		fetchStub.rejects(new RateLimitError(null));
+		await assert.rejects(provider.fetchBudget("sk-openai-test"));
+
+		const { backoffUntil } = JSON.parse(writeFileSyncStub.firstCall.args[1] as string) as { backoffUntil: string };
+		const wait = new Date(backoffUntil).getTime() - Date.now();
+		assert.ok(wait > 4 * 60_000 && wait < 5 * 60_000 - 10_000, String(wait));
 	});
 
 	test("fetches each day once and counts today's usage in full for the 7-day window", async () => {
