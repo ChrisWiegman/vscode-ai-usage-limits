@@ -168,17 +168,17 @@ suite("OpenAIProvider", () => {
 		assert.strictEqual(status.budget!.oneWeek!.used, 4);
 	});
 
-	test("falls back to recorded limits when Codex cannot tell, or reports the failure", async () => {
+	test("uses recorded limits without a CLI only, and otherwise reports that it failed", async () => {
 		sinon.stub(codex, "readCodexRateLimits").rejects(new Error("offline"));
-
-		await assert.rejects(provider.fetchBudget("eyJ.fake.jwt", "/fake/codex"), /offline/);
-		assert.strictEqual(writeFileSyncStub.callCount, 0, "a failure is not cached");
 
 		readdirAsyncStub.resolves([{ name: "a.jsonl", isDirectory: () => false, isFile: () => true }]);
 		statAsyncStub.resolves({ mtimeMs: Date.now() });
 		readFileAsyncStub.resolves(rollout({ primary: { used_percent: 33, window_minutes: 300 } }));
 
-		const budget = await provider.fetchBudget("eyJ.fake.jwt", "/fake/codex");
+		await assert.rejects(provider.fetchBudget("eyJ.fake.jwt", "/fake/codex"), /offline/);
+		assert.strictEqual(writeFileSyncStub.callCount, 0, "a failure is not cached");
+
+		const budget = await provider.fetchBudget("eyJ.fake.jwt");
 		assert.strictEqual(budget.fiveHour?.used, 33);
 		assert.ok(Math.abs(Date.now() - 60_000 - budget.fetchedAt!.getTime()) < 5_000, "dated when Codex recorded it");
 	});

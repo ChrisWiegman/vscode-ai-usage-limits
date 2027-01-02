@@ -10,8 +10,8 @@
  *
  * The JSON file contains an `OPENAI_API_KEY` field, which is used directly with
  * OpenAI's API, or the `tokens` of a ChatGPT sign-in, for which Codex
- * itself is asked for the rate limits (see codexRateLimits.ts), with those it
- * records in its session files as a fallback.
+ * itself is asked for the rate limits (see codexRateLimits.ts). Without a CLI to
+ * ask, those that it recorded in its session files are used.
  *
  * NOTE: OpenAI's /v1/usage endpoint is a legacy dashboard endpoint that
  * returns data aggregated by UTC calendar day, so the 5-hour figure is
@@ -200,28 +200,18 @@ export class OpenAIProvider {
 	}
 
 	private async fetchChatGptBudget(cliPath: string | undefined): Promise<BudgetInfo> {
-		let failure: unknown;
-
+		// When this fails, the limits in the session files are no substitute: they can
+		// be older than the last known usage, or from another account.
 		if (cliPath) {
-			try {
-				const limits = await readCodexRateLimits(cliPath);
+			const limits = await readCodexRateLimits(cliPath);
 
-				return toBudget([limits.primary, limits.secondary].map(fromAppServer));
-			} catch (err) {
-				failure = err;
-			}
+			return toBudget([limits.primary, limits.secondary].map(fromAppServer));
 		}
 
-		const recorded = await this.readBudgetFromCodexSessions();
-
-		if (recorded && (recorded.fiveHour || recorded.oneWeek)) return recorded;
-
-		if (failure) throw failure;
-
-		// Without a CLI to ask, no recorded limits means Codex has not been used
-		// here yet. Report 0% rather than null so the status bar shows
-		// "5h: 0% 7d: 0%" the same way Claude does for unused windows.
-		return recorded ?? zeroPercentBudget();
+		// No recorded limits means Codex has not been used here yet. Report 0%
+		// rather than null so the status bar shows "5h: 0% 7d: 0%" the same way
+		// Claude does for unused windows.
+		return (await this.readBudgetFromCodexSessions()) ?? zeroPercentBudget();
 	}
 
 	private async readBudgetFromCodexSessions(): Promise<BudgetInfo | null> {
