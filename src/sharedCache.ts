@@ -3,12 +3,13 @@
  *
  * VS Code opens a separate extension host per window, so each window would
  * otherwise make independent API calls on every poll cycle.  By writing
- * results to a shared file (~/.claude/.ai-limits-cache.json) all windows on
+ * results to shared files (in ~/.claude/.ai-limits-cache) all windows on
  * the same machine share a single fetch per TTL window.
  *
  * Cache entries are keyed by a SHA-256 hash of the access token so that
  * multiple accounts on the same machine are handled correctly without storing
- * the token itself on disk.
+ * the token itself on disk.  Each entry has a file of its own: with one for all,
+ * windows that write at the same time would undo each other's changes.
  */
 
 import * as crypto from "crypto";
@@ -24,11 +25,9 @@ import { BudgetInfo, MonthlySpend, UsagePeriod } from "./types";
  *  would only be renewed on every second one. */
 export const CACHE_TTL_MS = 4.5 * 60 * 1000;
 
-/** Entries older than this are dropped on write. OAuth tokens rotate every few
- *  hours and each one gets its own key, so the file would otherwise only grow. */
+/** Files older than this are dropped on write. OAuth tokens rotate every few
+ *  hours and each one gets its own key, so they would otherwise only pile up. */
 const ENTRY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-
-export const CACHE_PATH = path.join(os.homedir(), ".claude", ".ai-limits-cache.json");
 
 // ---------------------------------------------------------------------------
 // Serialization types (dates become ISO strings on disk)
@@ -57,8 +56,6 @@ interface CacheEntry {
 	backoffUntil?: string;
 }
 
-type CacheFile = Record<string, CacheEntry>;
-
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
@@ -69,14 +66,19 @@ export function tokenKey(token: string): string {
 	return crypto.createHash("sha256").update(token).digest("hex").slice(0, 16);
 }
 
+/** The file that holds the entry for `key`.  Exported for use in tests. */
+export function cachePath(key: string): string {
+	return path.join(cacheDir(), `${key}.json`);
+}
+
 /** Returns a fresh cached BudgetInfo for this token, or null on miss/stale.
  *  Returns an empty BudgetInfo (both periods null) when the last successful
  *  fetch returned no data — callers must not retry the API for a cache hit. */
 export function readCache(key: string): BudgetInfo | null {
 	try {
-		const entry = readCacheFile()[key];
+		const entry = readEntry(key);
 
-		if (!entry?.fetchedAt || !entry.budget) {
+		if (!entry.fetchedAt || !entry.budget) {
 			return null;
 		}
 
@@ -109,9 +111,9 @@ export function readCache(key: string): BudgetInfo | null {
  *  fails, or null.  Unlike {@link readCache}, it does not have to be fresh. */
 export function readLastKnown(key: string): BudgetInfo | null {
 	try {
-		const entry = readCacheFile()[key];
+		const entry = readEntry(key);
 
-		if (!entry?.fetchedAt || !entry.budget) return null;
+		if (!entry.fetchedAt || !entry.budget) return null;
 
 		return lastKnownBudget({ fetchedAt: new Date(entry.fetchedAt), ...deserializeBudget(entry.budget) });
 	} catch {
@@ -119,46 +121,35 @@ export function readLastKnown(key: string): BudgetInfo | null {
 	}
 }
 
-/** Removes a single entry from the shared cache file. Failures are swallowed. */
+/** Removes a single entry from the shared cache. Failures are swallowed. */
 export function clearCacheEntry(key: string): void {
-	try {
-		const file = readCacheFile();
-
-		if (!(key in file)) return;
-
-		const remaining = Object.fromEntries(
-			Object.entries(file).filter(([entryKey, entry]) => entryKey !== key && isWorthKeeping(entry)),
-		);
-
-		writeCacheFile(remaining);
-	} catch {
-		// Cache cleanup failure is non-fatal.
-	}
+	removeFile(cachePath(key));
 }
 
-/** Removes the shared cache file so the next fetch is forced to hit the API.
+/** Removes all entries so the next fetch is forced to hit the API.
  *  Failures are silently swallowed — the cache is best-effort. */
 export function clearCache(): void {
-	try {
-		fs.unlinkSync(CACHE_PATH);
-	} catch {
-		// Deletion failure is non-fatal.
+	removeFile(legacyCachePath());
+
+	// Temporary files are left alone: another window is about to rename them.
+	for (const file of cacheFiles()) {
+		if (file.endsWith(".json")) removeFile(file);
 	}
 }
 
-/** Persists budget data to the shared cache file.  Failures are silently
+/** Persists budget data to the shared cache.  Failures are silently
  *  swallowed — the extension continues to work without cross-window dedup. */
 export function writeCache(key: string, budget: BudgetInfo): void {
-	updateEntry(key, () => ({ fetchedAt: new Date().toISOString(), budget: serializeBudget(budget) }));
+	writeEntry(key, () => ({ fetchedAt: new Date().toISOString(), budget: serializeBudget(budget) }));
 }
 
 /** Returns the time until which API calls should be skipped for this token key,
  *  or null if no active backoff entry exists. */
 export function getRateLimitBackoff(key: string): Date | null {
 	try {
-		const entry = readCacheFile()[key];
+		const entry = readEntry(key);
 
-		if (!entry?.backoffUntil) return null;
+		if (!entry.backoffUntil) return null;
 
 		const until = new Date(entry.backoffUntil);
 
@@ -174,71 +165,99 @@ export function getRateLimitBackoff(key: string): Date | null {
  *  Previously cached budget data is preserved; without any, the entry holds only
  *  the marker, so it is not mistaken for "no usage" once the backoff ends. */
 export function writeRateLimitBackoff(key: string, until: Date): void {
-	updateEntry(key, (existing) => ({ ...existing, backoffUntil: until.toISOString() }));
+	let existing: CacheEntry | undefined;
+
+	try {
+		existing = readEntry(key);
+	} catch {
+		// Absent or corrupt — start fresh.
+	}
+
+	writeEntry(key, () => ({ ...existing, backoffUntil: until.toISOString() }));
 }
 
 // ---------------------------------------------------------------------------
 // File helpers
 // ---------------------------------------------------------------------------
 
-/** Reads the whole cache file. Throws when it is absent or corrupt. */
-function readCacheFile(): CacheFile {
-	const file: unknown = JSON.parse(fs.readFileSync(CACHE_PATH, "utf8"));
+function cacheDir(): string {
+	return path.join(os.homedir(), ".claude", ".ai-limits-cache");
+}
 
-	if (typeof file !== "object" || file === null || Array.isArray(file)) {
+/** The single file for all entries that versions up to 0.5.1 used. */
+function legacyCachePath(): string {
+	return path.join(os.homedir(), ".claude", ".ai-limits-cache.json");
+}
+
+/** All files in the cache directory; none when it is absent. */
+function cacheFiles(): string[] {
+	try {
+		return fs.readdirSync(cacheDir()).map((name) => path.join(cacheDir(), name));
+	} catch {
+		return [];
+	}
+}
+
+function removeFile(file: string): void {
+	try {
+		fs.unlinkSync(file);
+	} catch {
+		// Absent, or not removable, which is non-fatal.
+	}
+}
+
+/** Reads one entry. Throws when it is absent or corrupt. */
+function readEntry(key: string): CacheEntry {
+	const entry: unknown = JSON.parse(fs.readFileSync(cachePath(key), "utf8"));
+
+	if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
 		throw new Error("Unexpected cache file contents");
 	}
 
-	return file as CacheFile;
+	return entry as CacheEntry;
 }
 
-/** Replaces one entry and drops outdated ones. Failures are swallowed. */
-function updateEntry(key: string, update: (existing: CacheEntry | undefined)=> CacheEntry): void {
+/** Writes one entry and drops outdated ones. Failures are swallowed, also those of
+ *  `build`, such as an invalid date. */
+function writeEntry(key: string, build: ()=> CacheEntry): void {
 	try {
-		let file: CacheFile = {};
-
-		try {
-			file = readCacheFile();
-		} catch {
-			// File absent or corrupt — start fresh.
-		}
-
-		const kept = Object.entries(file).filter(([, entry]) => isWorthKeeping(entry));
-		const next: CacheFile = { ...Object.fromEntries(kept), [key]: update(file[key]) };
-
-		writeCacheFile(next);
+		writeFileAtomically(cachePath(key), JSON.stringify(build()));
+		removeOutdatedFiles();
 	} catch {
 		// Cache write failure is non-fatal.
 	}
 }
 
-/** Atomically writes the cache file with owner-only permissions. */
-function writeCacheFile(contents: CacheFile): void {
-	let tmpPath: string | undefined;
+/** Atomically writes a file with owner-only permissions. */
+function writeFileAtomically(file: string, contents: string): void {
+	const tmpPath = `${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+
+	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
 
 	try {
-		fs.mkdirSync(path.dirname(CACHE_PATH), { recursive: true, mode: 0o700 });
-		tmpPath = `${CACHE_PATH}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-		fs.writeFileSync(tmpPath, JSON.stringify(contents), { encoding: "utf8", mode: 0o600 });
-		fs.renameSync(tmpPath, CACHE_PATH);
-		tmpPath = undefined;
-	} finally {
-		if (tmpPath) {
-			try {
-				fs.unlinkSync(tmpPath);
-			} catch {
-				// Temp cleanup failure is non-fatal.
-			}
-		}
+		fs.writeFileSync(tmpPath, contents, { encoding: "utf8", mode: 0o600 });
+		fs.renameSync(tmpPath, file);
+	} catch (err) {
+		removeFile(tmpPath);
+
+		throw err;
 	}
 }
 
-function isWorthKeeping(entry: CacheEntry): boolean {
-	const now = Date.now();
-	const age = now - new Date(entry?.fetchedAt ?? NaN).getTime();
-	const backoffUntil = new Date(entry?.backoffUntil ?? NaN).getTime();
+/** Goes by when a file was written, so that one which another window has just
+ *  replaced is not mistaken for the outdated one before it. */
+function removeOutdatedFiles(): void {
+	removeFile(legacyCachePath());
 
-	return (age >= 0 && age < ENTRY_MAX_AGE_MS) || backoffUntil > now;
+	for (const file of cacheFiles()) {
+		try {
+			if (Math.abs(Date.now() - fs.statSync(file).mtimeMs) < ENTRY_MAX_AGE_MS) continue;
+
+			if (getRateLimitBackoff(path.basename(file, ".json")) === null) removeFile(file);
+		} catch {
+			// Removed since it was listed.
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------

@@ -13,6 +13,7 @@ import {
 	refreshClaudeToken,
 	resetRefreshCooldown,
 } from "../../src/claudeTokenRefresher";
+import { cachePath } from "../../src/sharedCache";
 
 /** A stand-in for the `claude` process: answers the initialize request with `reply`. */
 function fakeCli(reply: ((written: string)=> string | null) | null) {
@@ -33,24 +34,20 @@ function fakeCli(reply: ((written: string)=> string | null) | null) {
 	return { child, written };
 }
 
+/** Stores the end of a cooldown like another window does. */
+function writeCooldown(entry: { backoffUntil: string }): void {
+	fs.mkdirSync(path.dirname(COOLDOWN_PATH), { recursive: true });
+	fs.writeFileSync(COOLDOWN_PATH, JSON.stringify(entry));
+}
+
+const COOLDOWN_PATH = cachePath("claude-token-refresh");
+
 suite("claudeTokenRefresher", () => {
 	let spawnStub: sinon.SinonStub;
 	let clock: sinon.SinonFakeTimers | undefined;
-	let cacheFile: string | undefined;
 	const savedEnv = { ...process.env };
 
 	setup(() => {
-		cacheFile = undefined;
-		stubForSource(fs, "mkdirSync");
-		stubForSource(fs, "renameSync");
-		stubForSource(fs, "unlinkSync");
-		stubForSource(fs, "readFileSync").callsFake(() => {
-			if (cacheFile === undefined) throw new Error("ENOENT");
-			return cacheFile;
-		});
-		stubForSource(fs, "writeFileSync").callsFake((_file: string, data: string) => {
-			cacheFile = data;
-		});
 		resetRefreshCooldown();
 		spawnStub = stubForSource(childProcess, "spawn");
 	});
@@ -186,9 +183,7 @@ suite("claudeTokenRefresher", () => {
 			JSON.stringify({ type: "control_response", response: { subtype: "success" } }) + "\n",
 		).child);
 
-		cacheFile = JSON.stringify({
-			"claude-token-refresh": { backoffUntil: new Date(Date.now() + 60_000).toISOString() },
-		});
+		writeCooldown({ backoffUntil: new Date(Date.now() + 60_000).toISOString() });
 
 		assert.strictEqual(await refreshClaudeToken("/fake/claude"), false, "blocked by another window's cooldown");
 		assert.strictEqual(spawnStub.callCount, 0);
@@ -200,9 +195,7 @@ suite("claudeTokenRefresher", () => {
 
 	test("tells a renewal in progress in another window from its own or an earlier one", async () => {
 		const startedAgo = (ms: number) => {
-			cacheFile = JSON.stringify({
-				"claude-token-refresh": { backoffUntil: new Date(Date.now() - ms + REFRESH_COOLDOWN_MS).toISOString() },
-			});
+			writeCooldown({ backoffUntil: new Date(Date.now() - ms + REFRESH_COOLDOWN_MS).toISOString() });
 		};
 		clock = sinon.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
 		assert.strictEqual(otherWindowRenewalDeadline(), null, "no renewal");

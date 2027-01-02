@@ -12,7 +12,7 @@ import {
 	extractOpenAICost,
 	parseCodexRateLimitsFromRollout,
 } from "../../src/providers/openaiProvider";
-import { CACHE_PATH, CACHE_TTL_MS, tokenKey } from "../../src/sharedCache";
+import { CACHE_TTL_MS, cachePath, tokenKey } from "../../src/sharedCache";
 
 const EXTENSION_ID = "openai.chatgpt";
 
@@ -244,15 +244,13 @@ suite("OpenAIProvider", () => {
 		const token = "sk-openai-test";
 		const key = tokenKey(token);
 		const cacheEntry = {
-			[key]: {
-				fetchedAt: new Date().toISOString(),
-				budget: {
-					fiveHour: { used: 1.5, limit: 20, unit: "usd" },
-					oneWeek: { used: 5, limit: 100, unit: "usd" },
-				},
+			fetchedAt: new Date().toISOString(),
+			budget: {
+				fiveHour: { used: 1.5, limit: 20, unit: "usd" },
+				oneWeek: { used: 5, limit: 100, unit: "usd" },
 			},
 		};
-		readFileSyncStub.withArgs(CACHE_PATH, "utf8").returns(JSON.stringify(cacheEntry));
+		readFileSyncStub.withArgs(cachePath(key), "utf8").returns(JSON.stringify(cacheEntry));
 
 		const budget = await provider.fetchBudget(token);
 
@@ -266,15 +264,13 @@ suite("OpenAIProvider", () => {
 		const key = tokenKey(token);
 		const staleTime = new Date(Date.now() - CACHE_TTL_MS - 1000).toISOString();
 		const cacheEntry = {
-			[key]: {
-				fetchedAt: staleTime,
-				budget: {
-					fiveHour: { used: 1, limit: 20, unit: "usd" },
-					oneWeek: null,
-				},
+			fetchedAt: staleTime,
+			budget: {
+				fiveHour: { used: 1, limit: 20, unit: "usd" },
+				oneWeek: null,
 			},
 		};
-		readFileSyncStub.withArgs(CACHE_PATH, "utf8").returns(JSON.stringify(cacheEntry));
+		readFileSyncStub.withArgs(cachePath(key), "utf8").returns(JSON.stringify(cacheEntry));
 		fetchStub.callsFake(async () => fakeResponse({ data: [] }));
 
 		const budget = await provider.fetchBudget(token);

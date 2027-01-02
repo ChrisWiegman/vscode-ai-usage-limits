@@ -1,26 +1,40 @@
 import * as assert from "assert";
+import * as os from "os";
+import * as path from "path";
 import * as sinon from "sinon";
 import { stubForSource } from "./stubs";
 import fs = require("fs");
-import { readCache, writeCache, writeRateLimitBackoff, getRateLimitBackoff, clearCache, clearCacheEntry, tokenKey, CACHE_TTL_MS, CACHE_PATH } from "../../src/sharedCache";
+import { CACHE_TTL_MS, cachePath, clearCache, clearCacheEntry, getRateLimitBackoff, readCache, readLastKnown, tokenKey, writeCache, writeRateLimitBackoff } from "../../src/sharedCache";
 
+const HOUR_MS = 60 * 60 * 1000;
+const NO_USAGE = { fiveHour: null, oneWeek: null };
+
+// Works on real files: the test runner has pointed the home directory to an empty one.
 suite("sharedCache", () => {
-	let readFileSyncStub: sinon.SinonStub;
-	let writeFileSyncStub: sinon.SinonStub;
-	let renameSyncStub: sinon.SinonStub;
-	let mkdirSyncStub: sinon.SinonStub;
-	let unlinkSyncStub: sinon.SinonStub;
+	const cacheDir = path.dirname(cachePath("any"));
+	const legacyPath = path.join(os.homedir(), ".claude", ".ai-limits-cache.json");
 
 	setup(() => {
-		readFileSyncStub = stubForSource(fs, "readFileSync");
-		writeFileSyncStub = stubForSource(fs, "writeFileSync");
-		renameSyncStub = stubForSource(fs, "renameSync");
-		mkdirSyncStub = stubForSource(fs, "mkdirSync");
-		unlinkSyncStub = stubForSource(fs, "unlinkSync");
+		fs.rmSync(cacheDir, { recursive: true, force: true });
+		fs.rmSync(legacyPath, { force: true });
 	});
 
 	teardown(() => {
 		sinon.restore();
+	});
+
+	/** Stores an entry as is, written `ageMs` ago. */
+	function store(key: string, entry: unknown, ageMs = 0): void {
+		fs.mkdirSync(cacheDir, { recursive: true });
+		fs.writeFileSync(cachePath(key), typeof entry === "string" ? entry : JSON.stringify(entry));
+		const writtenAt = new Date(Date.now() - ageMs);
+		fs.utimesSync(cachePath(key), writtenAt, writtenAt);
+	}
+
+	const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+
+	test("runs in a temporary home directory", () => {
+		assert.ok(path.basename(os.homedir()).startsWith("ai-usage-limits-test-"), os.homedir());
 	});
 
 	// -------------------------------------------------------------------------
@@ -41,124 +55,96 @@ suite("sharedCache", () => {
 	// readCache – miss cases
 	// -------------------------------------------------------------------------
 
-	test("returns null when cache file does not exist", () => {
-		readFileSyncStub.throws(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
-		assert.strictEqual(readCache("somekey"), null);
+	test("returns null when there is no entry", () => {
+		assert.strictEqual(readCache("mykey"), null);
+		store("other", { fetchedAt: ago(0), budget: NO_USAGE });
+		assert.strictEqual(readCache("mykey"), null);
 	});
 
-	test("returns null when cache file contains invalid JSON", () => {
-		readFileSyncStub.returns("not-json");
-		assert.strictEqual(readCache("somekey"), null);
-	});
-
-	test("returns null when the key is absent from the cache file", () => {
-		readFileSyncStub.returns(JSON.stringify({ other_key: { fetchedAt: new Date().toISOString(), budget: { fiveHour: null, oneWeek: null } } }));
-		assert.strictEqual(readCache("somekey"), null);
-	});
-
-	test("keeps the time the data was recorded apart from the time it was cached", () => {
-		const recordedAt = new Date(Date.now() - 3 * 60 * 60 * 1000);
-		readFileSyncStub.throws(new Error("ENOENT"));
-		writeCache("mykey", { fiveHour: null, oneWeek: null, fetchedAt: recordedAt });
-		readFileSyncStub.resetBehavior();
-		readFileSyncStub.returns(writeFileSyncStub.firstCall.args[1]);
-
-		assert.deepStrictEqual(readCache("mykey")!.fetchedAt, recordedAt);
+	test("returns null for, and replaces, a file that does not hold an object", () => {
+		for (const contents of ["not-json", "null", "[]"]) {
+			store("mykey", contents);
+			assert.strictEqual(readCache("mykey"), null);
+			assert.strictEqual(getRateLimitBackoff("mykey"), null);
+			writeRateLimitBackoff("mykey", new Date(Date.now() + 60_000));
+			assert.ok(getRateLimitBackoff("mykey"));
+		}
 	});
 
 	test("ignores malformed budgets before they reach the status bar", () => {
-		const fetchedAt = new Date().toISOString();
-
 		for (const fiveHour of [undefined, false, { used: "42", limit: 100 }, { used: 42, limit: "100" }, { used: 42, limit: null, unit: "tokens" }]) {
-			readFileSyncStub.returns(JSON.stringify({ mykey: { fetchedAt, budget: { fiveHour, oneWeek: null } } }));
+			store("mykey", { fetchedAt: ago(0), budget: { fiveHour, oneWeek: null } });
 			assert.strictEqual(readCache("mykey"), null);
 		}
 	});
 
 	test("returns null when the cache entry is stale", () => {
-		const staleTime = new Date(Date.now() - CACHE_TTL_MS - 1000).toISOString();
-		const file = { mykey: { fetchedAt: staleTime, budget: { fiveHour: { used: 10, limit: 100, unit: "percent" }, oneWeek: null } } };
-		readFileSyncStub.returns(JSON.stringify(file));
+		store("mykey", {
+			fetchedAt: ago(CACHE_TTL_MS + 1000),
+			budget: { fiveHour: { used: 10, limit: 100, unit: "percent" }, oneWeek: null },
+		});
 		assert.strictEqual(readCache("mykey"), null);
+		assert.strictEqual(readLastKnown("mykey")?.fiveHour?.used, 10);
 	});
 
-	// -------------------------------------------------------------------------
-	// readCache – hit cases
-	// -------------------------------------------------------------------------
-
-	test("returns BudgetInfo when cache entry is fresh", () => {
-		const file = {
-			mykey: {
-				fetchedAt: new Date().toISOString(),
-				budget: {
-					fiveHour: { used: 42, limit: 100, unit: "percent" },
-					oneWeek: { used: 77, limit: 100, unit: "percent" },
-				},
-			},
-		};
-		readFileSyncStub.returns(JSON.stringify(file));
-
-		const result = readCache("mykey");
-		assert.ok(result !== null);
-		assert.strictEqual(result!.fiveHour!.used, 42);
-		assert.strictEqual(result!.oneWeek!.used, 77);
-	});
-
-	test("expires a fresh cache entry when either window resets after the fetch", () => {
-		const fetchedAt = new Date(Date.now() - 60_000).toISOString();
-		const period = { used: 90, limit: 100, resetsAt: new Date(Date.now() - 1000).toISOString() };
-
-		for (const budget of [{ fiveHour: period, oneWeek: null }, { fiveHour: null, oneWeek: period }]) {
-			readFileSyncStub.returns(JSON.stringify({ mykey: { fetchedAt, budget } }));
+	test("treats an unparsable or future fetchedAt as a miss", () => {
+		for (const fetchedAt of ["garbage", ago(-60_000)]) {
+			store("mykey", { fetchedAt, budget: NO_USAGE });
 			assert.strictEqual(readCache("mykey"), null);
 		}
 	});
 
-	test("deserializes resetsAt date correctly", () => {
-		const resetsAt = "2026-03-22T12:00:00.000Z";
-		const file = {
-			mykey: {
-				fetchedAt: new Date().toISOString(),
-				budget: {
-					fiveHour: { used: 10, limit: 100, unit: "percent", resetsAt },
-					oneWeek: null,
-				},
-			},
-		};
-		readFileSyncStub.returns(JSON.stringify(file));
+	test("expires a fresh cache entry when either window resets after the fetch", () => {
+		const period = { used: 90, limit: 100, resetsAt: ago(1000) };
 
-		const result = readCache("mykey");
-		assert.deepStrictEqual(result!.fiveHour!.resetsAt, new Date(resetsAt));
+		for (const budget of [{ fiveHour: period, oneWeek: null }, { fiveHour: null, oneWeek: period }]) {
+			store("mykey", { fetchedAt: ago(60_000), budget });
+			assert.strictEqual(readCache("mykey"), null);
+		}
+	});
+
+	test("an entry written during one poll is stale at the next, 5 minutes after that poll began", () => {
+		assert.ok(CACHE_TTL_MS < 5 * 60 * 1000 - 10_000);
+	});
+
+	// -------------------------------------------------------------------------
+	// writeCache and readCache – hit cases
+	// -------------------------------------------------------------------------
+
+	test("returns what was written, with its dates", () => {
+		const resetsAt = new Date("2026-03-22T12:00:00.000Z");
+		const budget = {
+			fiveHour: { used: 42, limit: 100, unit: "percent" as const, resetsAt },
+			oneWeek: { used: 77, limit: 100, unit: "percent" as const },
+		};
+
+		writeCache("mykey", budget);
+
+		const { fetchedAt, ...read } = readCache("mykey")!;
+		assert.deepStrictEqual(read, budget);
+		assert.ok(Math.abs(Date.now() - fetchedAt!.getTime()) < 5_000);
+	});
+
+	test("keeps the time the data was recorded apart from the time it was cached", () => {
+		const recordedAt = new Date(Date.now() - 3 * HOUR_MS);
+		writeCache("mykey", { ...NO_USAGE, fetchedAt: recordedAt });
+		assert.deepStrictEqual(readCache("mykey")!.fetchedAt, recordedAt);
 	});
 
 	test("keeps the monthly spend, and rejects a malformed one", () => {
-		const read = (monthlySpend: unknown) => {
-			readFileSyncStub.returns(JSON.stringify({
-				mykey: { fetchedAt: new Date().toISOString(), budget: { fiveHour: null, oneWeek: null, monthlySpend } },
-			}));
-
-			return readCache("mykey");
-		};
 		const spend = { used: 123.45, limit: 500, currency: "USD" };
 
-		assert.deepStrictEqual(read(spend)!.monthlySpend, spend);
-		assert.strictEqual(read({ ...spend, used: "1" }), null);
-		assert.strictEqual(read({ ...spend, currency: "dollars" }), null);
+		writeCache("mykey", { ...NO_USAGE, monthlySpend: spend });
+		assert.deepStrictEqual(readCache("mykey")!.monthlySpend, spend);
 
-		readFileSyncStub.throws(new Error("ENOENT"));
-		writeCache("mykey", { fiveHour: null, oneWeek: null, monthlySpend: spend });
-		const [, written] = writeFileSyncStub.firstCall.args as [string, string];
-		assert.deepStrictEqual(JSON.parse(written).mykey.budget.monthlySpend, spend);
+		for (const change of [{ used: "1" }, { currency: "dollars" }]) {
+			store("mykey", { fetchedAt: ago(0), budget: { ...NO_USAGE, monthlySpend: { ...spend, ...change } } });
+			assert.strictEqual(readCache("mykey"), null);
+		}
 	});
 
 	test("returns empty BudgetInfo (not null) for a fresh cache hit with null periods", () => {
-		const file = {
-			mykey: {
-				fetchedAt: new Date().toISOString(),
-				budget: { fiveHour: null, oneWeek: null },
-			},
-		};
-		readFileSyncStub.returns(JSON.stringify(file));
+		writeCache("mykey", NO_USAGE);
 
 		const result = readCache("mykey");
 		assert.ok(result !== null, "should be a cache hit, not a miss");
@@ -166,131 +152,81 @@ suite("sharedCache", () => {
 		assert.strictEqual(result!.oneWeek, null);
 	});
 
-	// -------------------------------------------------------------------------
-	// writeCache
-	// -------------------------------------------------------------------------
+	test("writes atomically, for the owner only", () => {
+		const rename = stubForSource(fs, "renameSync").callsFake((from: string, to: string) => {
+			assert.ok(from.startsWith(`${cachePath("mykey")}.`) && from.endsWith(".tmp"), from);
+			assert.strictEqual(to, cachePath("mykey"));
+			if (process.platform !== "win32") {
+				assert.strictEqual(fs.statSync(from).mode & 0o777, 0o600);
+				assert.strictEqual(fs.statSync(cacheDir).mode & 0o777, 0o700);
+			}
+		});
 
-	test("writes a cache entry atomically with restricted permissions and renames to CACHE_PATH", () => {
-		readFileSyncStub.throws(new Error("ENOENT")); // no existing cache
+		writeCache("mykey", NO_USAGE);
 
-		writeCache("mykey", { fiveHour: { used: 50, limit: 100, unit: "percent" }, oneWeek: null });
-
-		assert.ok(mkdirSyncStub.calledOnce);
-		assert.deepStrictEqual(mkdirSyncStub.firstCall.args[1], { recursive: true, mode: 0o700 });
-		assert.ok(writeFileSyncStub.calledOnce);
-		assert.ok(renameSyncStub.calledOnce);
-		const [tmpPath, writtenContent, writeOpts] = writeFileSyncStub.firstCall.args as [string, string, { encoding: string; mode: number }];
-		assert.ok(tmpPath.startsWith(`${CACHE_PATH}.`) && tmpPath.endsWith(".tmp"), tmpPath);
-		assert.deepStrictEqual(writeOpts, { encoding: "utf8", mode: 0o600 });
-		assert.deepStrictEqual(renameSyncStub.firstCall.args, [tmpPath, CACHE_PATH]);
-		const parsed = JSON.parse(writtenContent) as Record<string, { fetchedAt: string; budget: unknown }>;
-		assert.ok("mykey" in parsed);
-		assert.ok(typeof parsed["mykey"].fetchedAt === "string");
+		assert.ok(rename.calledOnce && rename.exceptions.every((err) => !err));
 	});
 
-	test("cleans up the temporary file if atomic rename fails", () => {
-		readFileSyncStub.throws(new Error("ENOENT"));
-		renameSyncStub.throws(new Error("EXDEV"));
-
-		assert.doesNotThrow(() => writeCache("mykey", { fiveHour: null, oneWeek: null }));
-		const [tmpPath] = writeFileSyncStub.firstCall.args as [string];
-		assert.ok(unlinkSyncStub.calledOnceWithExactly(tmpPath));
-	});
-
-	test("merges with existing cache entries", () => {
-		const existing = {
-			other: { fetchedAt: new Date().toISOString(), budget: { fiveHour: null, oneWeek: null } },
-		};
-		readFileSyncStub.returns(JSON.stringify(existing));
-
-		writeCache("mykey", { fiveHour: { used: 30, limit: 100, unit: "percent" }, oneWeek: null });
-
-		const [, writtenContent] = writeFileSyncStub.firstCall.args as [string, string];
-		const parsed = JSON.parse(writtenContent) as Record<string, unknown>;
-		assert.ok("other" in parsed, "should preserve existing entries");
-		assert.ok("mykey" in parsed, "should add new entry");
-	});
-
-	test("serializes resetsAt date to ISO string", () => {
-		readFileSyncStub.throws(new Error("ENOENT"));
-		const resetsAt = new Date("2026-03-22T12:00:00.000Z");
-
-		writeCache("mykey", { fiveHour: { used: 10, limit: 100, unit: "percent", resetsAt }, oneWeek: null });
-
-		const [, writtenContent] = writeFileSyncStub.firstCall.args as [string, string];
-		const parsed = JSON.parse(writtenContent) as Record<string, { budget: { fiveHour: { resetsAt: string } } }>;
-		assert.strictEqual(parsed["mykey"].budget.fiveHour.resetsAt, resetsAt.toISOString());
-	});
-
-	test("does not throw when writeFileSync fails", () => {
-		readFileSyncStub.throws(new Error("ENOENT"));
-		writeFileSyncStub.throws(new Error("EACCES"));
-
-		assert.doesNotThrow(() => writeCache("mykey", { fiveHour: null, oneWeek: null }));
-	});
-
-	test("does not throw when mkdirSync fails", () => {
-		readFileSyncStub.throws(new Error("ENOENT"));
-		mkdirSyncStub.throws(new Error("EACCES"));
-
-		assert.doesNotThrow(() => writeCache("mykey", { fiveHour: null, oneWeek: null }));
-	});
-
-	test("writes cache entries even when both windows are null", () => {
-		readFileSyncStub.throws(new Error("ENOENT"));
-		writeCache("mykey", { fiveHour: null, oneWeek: null });
-
-		assert.strictEqual(mkdirSyncStub.calledOnce, true);
-		assert.strictEqual(writeFileSyncStub.calledOnce, true);
-	});
-
-	test("an entry written during one poll is stale at the next, 5 minutes after that poll began", () => {
-		assert.ok(CACHE_TTL_MS < 5 * 60 * 1000 - 10_000);
-	});
-
-	test("treats an unparsable or future fetchedAt as a miss", () => {
-		for (const fetchedAt of ["garbage", new Date(Date.now() + 60_000).toISOString()]) {
-			readFileSyncStub.returns(JSON.stringify({ mykey: { fetchedAt, budget: { fiveHour: null, oneWeek: null } } }));
-			assert.strictEqual(readCache("mykey"), null);
+	test("does not throw or leave a temporary file when writing fails", () => {
+		for (const method of ["renameSync", "writeFileSync", "mkdirSync"] as const) {
+			stubForSource(fs, method).throws(new Error("EACCES"));
+			assert.doesNotThrow(() => writeCache("mykey", NO_USAGE));
+			sinon.restore();
+			assert.deepStrictEqual(fs.existsSync(cacheDir) ? fs.readdirSync(cacheDir) : [], []);
 		}
 	});
 
-	test("drops outdated and future-dated entries on write, but keeps an active backoff", () => {
-		const old = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
-		const future = new Date(Date.now() + 60_000).toISOString();
-		const budget = { fiveHour: null, oneWeek: null };
-		readFileSyncStub.returns(JSON.stringify({
-			outdated: { fetchedAt: old, budget },
-			futureDated: { fetchedAt: future, budget },
-			limited: { fetchedAt: old, budget, backoffUntil: future },
-		}));
+	test("does not throw on a date that cannot be stored", () => {
+		const invalid = new Date(NaN);
 
-		writeCache("mykey", budget);
-
-		const written = JSON.parse(writeFileSyncStub.firstCall.args[1] as string) as object;
-		assert.deepStrictEqual(Object.keys(written).sort(), ["limited", "mykey"]);
+		assert.doesNotThrow(() => writeRateLimitBackoff("mykey", invalid));
+		assert.doesNotThrow(() => writeCache("mykey", { ...NO_USAGE, fetchedAt: invalid }));
+		assert.strictEqual(readCache("mykey"), null);
 	});
 
-	test("replaces a cache file that holds something other than an object", () => {
-		readFileSyncStub.returns("null");
-		writeCache("mykey", { fiveHour: null, oneWeek: null });
-		assert.ok(writeFileSyncStub.calledOnce);
+	test("keeps what other windows write at the same time", () => {
+		const realRename = fs.renameSync;
+
+		// Another window writes its entry while this one is halfway.
+		const rename = stubForSource(fs, "renameSync").callsFake((from: string, to: string) => {
+			if (rename.callCount === 1) writeCache("other", NO_USAGE);
+			realRename(from, to);
+		});
+
+		writeCache("mykey", NO_USAGE);
+
+		assert.ok(readCache("other"));
+		assert.ok(readCache("mykey"));
+	});
+
+	test("drops outdated files and the single file of earlier versions on write, but keeps an active backoff", () => {
+		const entry = { fetchedAt: ago(25 * HOUR_MS), budget: NO_USAGE };
+		store("outdated", entry, 25 * HOUR_MS);
+		store("limited", { ...entry, backoffUntil: ago(-HOUR_MS) }, 25 * HOUR_MS);
+		store("recent", entry, 23 * HOUR_MS);
+		fs.writeFileSync(legacyPath, "{}");
+
+		writeCache("mykey", NO_USAGE);
+
+		assert.deepStrictEqual(fs.readdirSync(cacheDir).sort(), ["limited.json", "mykey.json", "recent.json"]);
+		assert.ok(!fs.existsSync(legacyPath));
 	});
 
 	// -------------------------------------------------------------------------
 	// writeRateLimitBackoff
 	// -------------------------------------------------------------------------
 
-	test("a backoff without earlier data is not a cache hit once it ends", () => {
-		readFileSyncStub.throws(new Error("ENOENT"));
+	test("a backoff keeps earlier data, and without any is not a cache hit once it ends", () => {
 		const until = new Date(Date.now() + 60_000);
 
 		writeRateLimitBackoff("mykey", until);
-		readFileSyncStub.resetBehavior();
-		readFileSyncStub.returns(writeFileSyncStub.firstCall.args[1]);
-
 		assert.deepStrictEqual(getRateLimitBackoff("mykey"), until);
 		assert.strictEqual(readCache("mykey"), null);
+
+		writeCache("mykey", NO_USAGE);
+		assert.strictEqual(getRateLimitBackoff("mykey"), null);
+		writeRateLimitBackoff("mykey", until);
+		assert.ok(readCache("mykey"));
 	});
 
 	// -------------------------------------------------------------------------
@@ -298,34 +234,30 @@ suite("sharedCache", () => {
 	// -------------------------------------------------------------------------
 
 	test("clearCacheEntry removes only the targeted key while preserving others", () => {
-		const now = new Date().toISOString();
-		readFileSyncStub.returns(JSON.stringify({
-			keep: { fetchedAt: now, budget: { fiveHour: null, oneWeek: null } },
-			drop: { backoffUntil: new Date(Date.now() + 60_000).toISOString() },
-		}));
+		writeCache("keep", NO_USAGE);
+		writeCache("drop", NO_USAGE);
 
 		clearCacheEntry("drop");
 
-		const parsed = JSON.parse(writeFileSyncStub.firstCall.args[1] as string) as Record<string, unknown>;
-		assert.deepStrictEqual(Object.keys(parsed), ["keep"]);
+		assert.ok(readCache("keep"));
+		assert.strictEqual(readCache("drop"), null);
 	});
 
-	test("deletes the cache file at CACHE_PATH", () => {
+	test("clearCache removes all entries, and the single file of earlier versions", () => {
+		writeCache("a", NO_USAGE);
+		writeRateLimitBackoff("b", new Date(Date.now() + 60_000));
+		fs.writeFileSync(legacyPath, "{}");
+
 		clearCache();
 
-		assert.ok(unlinkSyncStub.calledOnce);
-		assert.strictEqual(unlinkSyncStub.firstCall.args[0], CACHE_PATH);
+		assert.deepStrictEqual(fs.readdirSync(cacheDir), []);
+		assert.ok(!fs.existsSync(legacyPath));
 	});
 
-	test("does not throw when the cache file does not exist", () => {
-		unlinkSyncStub.throws(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
-
+	test("does not throw when there is nothing to clear or a file cannot be removed", () => {
 		assert.doesNotThrow(() => clearCache());
-	});
-
-	test("does not throw when unlinkSync fails for other reasons", () => {
-		unlinkSyncStub.throws(new Error("EACCES"));
-
+		writeCache("mykey", NO_USAGE);
+		stubForSource(fs, "unlinkSync").throws(new Error("EACCES"));
 		assert.doesNotThrow(() => clearCache());
 	});
 });

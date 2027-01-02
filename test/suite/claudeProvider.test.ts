@@ -18,7 +18,7 @@ import {
 	isExpired,
 } from "../../src/providers/claudeProvider";
 import { RateLimitError } from "../../src/fetchWithRetry";
-import { tokenKey, CACHE_TTL_MS, CACHE_PATH } from "../../src/sharedCache";
+import { tokenKey, CACHE_TTL_MS, cachePath } from "../../src/sharedCache";
 
 const EXTENSION_ID = "anthropic.claude-code";
 
@@ -352,12 +352,10 @@ suite("ClaudeProvider", () => {
 		getExtensionStub.withArgs(EXTENSION_ID).returns(fakeExtension());
 		let creds: unknown = { claudeAiOauth: { accessToken: token, expiresAt: Date.now() - 1_000 } };
 		readFileSyncStub.callsFake((file: fs.PathOrFileDescriptor) => {
-			if (String(file) === CACHE_PATH) {
+			if (String(file) === cachePath(tokenKey(token))) {
 				return JSON.stringify({
-					[tokenKey(token)]: {
-						fetchedAt: new Date(Date.now() - 10 * 60_000).toISOString(),
-						budget: { fiveHour: { used: 33, limit: 100, unit: "percent" }, oneWeek: null },
-					},
+					fetchedAt: new Date(Date.now() - 10 * 60_000).toISOString(),
+					budget: { fiveHour: { used: 33, limit: 100, unit: "percent" }, oneWeek: null },
 				});
 			}
 			if (String(file).endsWith(".credentials.json") && creds) return JSON.stringify(creds);
@@ -516,15 +514,13 @@ suite("ClaudeProvider", () => {
 		const token = "sk-ant-oat01-test";
 		const key = tokenKey(token);
 		const cacheEntry = {
-			[key]: {
-				fetchedAt: new Date().toISOString(),
-				budget: {
-					fiveHour: { used: 42, limit: 100, unit: "percent" },
-					oneWeek: { used: 77, limit: 100, unit: "percent" },
-				},
+			fetchedAt: new Date().toISOString(),
+			budget: {
+				fiveHour: { used: 42, limit: 100, unit: "percent" },
+				oneWeek: { used: 77, limit: 100, unit: "percent" },
 			},
 		};
-		readFileSyncStub.withArgs(CACHE_PATH, "utf8").returns(JSON.stringify(cacheEntry));
+		readFileSyncStub.withArgs(cachePath(key), "utf8").returns(JSON.stringify(cacheEntry));
 
 		const budget = await provider.fetchBudget(token);
 
@@ -539,19 +535,17 @@ suite("ClaudeProvider", () => {
 		getExtensionStub.withArgs(EXTENSION_ID).returns(fakeExtension());
 		readFileSyncStub.returns(JSON.stringify({ claudeAiOauth: { accessToken: token } }));
 		const entry = (minutesAgo: number) => JSON.stringify({
-			[tokenKey(token)]: {
-				fetchedAt: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
-				budget: { fiveHour: { used: 42, limit: 100, unit: "percent" }, oneWeek: null },
-				backoffUntil: new Date(Date.now() + 60_000).toISOString(),
-			},
+			fetchedAt: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+			budget: { fiveHour: { used: 42, limit: 100, unit: "percent" }, oneWeek: null },
+			backoffUntil: new Date(Date.now() + 60_000).toISOString(),
 		});
 
-		readFileSyncStub.withArgs(CACHE_PATH, "utf8").returns(entry(20));
+		readFileSyncStub.withArgs(cachePath(tokenKey(token)), "utf8").returns(entry(20));
 		const status = await provider.getStatus();
 		assert.ok(status.error!.includes("rate limit"));
 		assert.strictEqual(status.budget!.fiveHour!.used, 42);
 
-		readFileSyncStub.withArgs(CACHE_PATH, "utf8").returns(entry(61));
+		readFileSyncStub.withArgs(cachePath(tokenKey(token)), "utf8").returns(entry(61));
 		assert.strictEqual((await provider.getStatus()).budget, null, "too old");
 		assert.strictEqual(fetchStub.callCount, 0);
 	});
@@ -561,12 +555,10 @@ suite("ClaudeProvider", () => {
 		const key = tokenKey(token);
 		const staleTime = new Date(Date.now() - CACHE_TTL_MS - 1000).toISOString();
 		const cacheEntry = {
-			[key]: {
-				fetchedAt: staleTime,
-				budget: { fiveHour: { used: 1, limit: 100, unit: "percent" }, oneWeek: null },
-			},
+			fetchedAt: staleTime,
+			budget: { fiveHour: { used: 1, limit: 100, unit: "percent" }, oneWeek: null },
 		};
-		readFileSyncStub.withArgs(CACHE_PATH, "utf8").returns(JSON.stringify(cacheEntry));
+		readFileSyncStub.withArgs(cachePath(key), "utf8").returns(JSON.stringify(cacheEntry));
 		fetchStub.resolves(fakeResponse({ five_hour: { utilization: 55 }, seven_day: { utilization: 30 } }));
 
 		const budget = await provider.fetchBudget(token);

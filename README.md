@@ -93,7 +93,7 @@ Clicking the status bar item opens the usage/settings page in your browser (for 
    - `...` while data is being loaded
    - `No usage yet` when both usage windows are currently empty or unavailable and there is no monthly spend to show
    - Usage values when at least one window or a monthly spend is available
-5. Results are cached by token (for Gemini, in a single entry, so after switching accounts run **AI Limits: Refresh Now**), refreshed every 5 minutes, and refreshed again when VS Code reports extension or authentication changes. If a companion extension was not yet registered at startup (VS Code does not guarantee all extensions are visible when `onStartupFinished` fires), a one-time retry runs 10 seconds later so the status bar items appear without requiring a manual refresh.
+5. Results are cached by token in `~/.claude/.ai-limits-cache/`, which all windows share (for Gemini, in a single entry, so after switching accounts run **AI Limits: Refresh Now**). The file names are hashes; the tokens themselves are not stored. Results are refreshed every 5 minutes, and refreshed again when VS Code reports extension or authentication changes. If a companion extension was not yet registered at startup (VS Code does not guarantee all extensions are visible when `onStartupFinished` fires), a one-time retry runs 10 seconds later so the status bar items appear without requiring a manual refresh.
 6. Run **AI Limits: Refresh Now** from the Command Palette at any time to clear the cache and trigger an immediate fetch.
 
 ## Known Limitations
@@ -177,7 +177,7 @@ src/
   codexRateLimits.ts    Reads the current limits through the `codex` CLI
   claudePricing.ts      Anthropic list prices and cost estimation
   claudeTokenRefresher.ts  Renews an expired Claude Code token through the `claude` CLI
-  sharedCache.ts        File cache shared by all windows, keyed by token hash
+  sharedCache.ts        File cache shared by all windows, one file per token hash
   providers/
     antigravityProvider.ts  Shows the Gemini limits unless turned off
     claudeProvider.ts   Reads Claude credentials, then uses API and local fallbacks
