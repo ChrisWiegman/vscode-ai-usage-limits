@@ -11,8 +11,10 @@
  * The renewal is Claude Code's own: start the `claude` CLI the way the Claude
  * Agent SDK does (stream-json), send the `initialize` control request — which
  * makes it load (and refresh) its stored credentials — and stop it as soon as
- * it answers. No model request is made, and this extension never reads or
- * writes the refresh token itself.
+ * the new token is stored. Its answer does not tell: after a few seconds it
+ * answers even while the renewal is still pending, and stopping it then could
+ * lose the new tokens. No model request is made, and this extension never uses
+ * or writes the refresh token itself.
  */
 
 import { ChildProcess, spawn } from "child_process";
@@ -21,9 +23,13 @@ import * as os from "os";
 import * as path from "path";
 import { claudeConfigDir } from "./claudePaths";
 import { clearCacheEntry, getRateLimitBackoff, writeRateLimitBackoff } from "./sharedCache";
+import { stopProcess } from "./stopProcess";
 
-/** How long to wait for the CLI to answer before giving up. */
+/** How long to wait for the CLI to store a new token before giving up. */
 export const REFRESH_TIMEOUT_MS = 30_000;
+
+/** How often to look for the new token. */
+export const RENEWAL_CHECK_INTERVAL_MS = 1_000;
 
 /**
  * Minimum time between two renewal attempts, so that extra refreshes and other
@@ -103,12 +109,16 @@ export function findClaudeCli(extensionPath?: string): string | undefined {
 }
 
 /**
- * Asks Claude Code to renew its stored token. Resolves true when the CLI
- * answered the `initialize` request successfully (the caller re-reads the
- * credentials to see whether the token is fresh now), false otherwise —
- * including when an attempt was made less than {@link REFRESH_COOLDOWN_MS} ago.
+ * Has Claude Code renew its stored token. Resolves true as soon as `isRenewed`,
+ * which looks in the store, says so, and false when that does not happen within
+ * `timeoutMs` or the CLI stops before. Also false, right away, when an attempt
+ * was made less than {@link REFRESH_COOLDOWN_MS} ago.
  */
-export async function refreshClaudeToken(cliPath = findClaudeCli()): Promise<boolean> {
+export async function refreshClaudeToken(
+	cliPath: string | undefined,
+	isRenewed: ()=> Promise<boolean>,
+	timeoutMs = REFRESH_TIMEOUT_MS,
+): Promise<boolean> {
 	if (!cliPath || attemptedRecently() || sharedCooldownEnd() !== null) return false;
 
 	lastAttemptAt = Date.now();
@@ -124,7 +134,7 @@ export async function refreshClaudeToken(cliPath = findClaudeCli()): Promise<boo
 		child = spawn(
 			cliPath,
 			["--output-format", "stream-json", "--verbose", "--input-format", "stream-json"],
-			{ env, cwd: os.tmpdir(), stdio: ["pipe", "pipe", "ignore"], windowsHide: true },
+			{ env, cwd: os.tmpdir(), stdio: ["pipe", "ignore", "ignore"], windowsHide: true },
 		);
 	} catch {
 		// Some failures, such as a damaged file, are thrown instead of emitted.
@@ -133,52 +143,46 @@ export async function refreshClaudeToken(cliPath = findClaudeCli()): Promise<boo
 
 	return new Promise<boolean>((resolve) => {
 		let settled = false;
-		let buffer = "";
+		let checkTimer: ReturnType<typeof setTimeout> | undefined;
 
-		const finish = (ok: boolean, signal?: NodeJS.Signals) => {
+		const finish = (renewed: boolean) => {
 			if (settled) return;
 
 			settled = true;
-			clearTimeout(timer);
-			child.stdin?.end();
-			child.kill(signal);
-			resolve(ok);
+			clearTimeout(timeout);
+			clearTimeout(checkTimer);
+			stopProcess(child);
+			resolve(renewed);
 		};
 
-		const handleLine = (line: string): boolean => {
-			const message = parseLine(line);
-
-			if (message?.type === "control_response") {
-				finish(message.response?.subtype === "success");
-
-				return true;
+		const check = async (): Promise<boolean> => {
+			try {
+				return await isRenewed();
+			} catch {
+				// The store could not be read. It may be next time.
+				return false;
 			}
-
-			return false;
 		};
 
-		const timer = setTimeout(() => finish(false, "SIGKILL"), REFRESH_TIMEOUT_MS);
+		const scheduleCheck = () => {
+			checkTimer = setTimeout(async () => {
+				if (await check()) finish(true);
+				else if (!settled) scheduleCheck();
+			}, RENEWAL_CHECK_INTERVAL_MS);
+		};
+
+		const timeout = setTimeout(() => finish(false), Math.min(timeoutMs, REFRESH_TIMEOUT_MS));
+
+		scheduleCheck();
 
 		child.on("error", () => finish(false));
-		child.on("close", () => finish(false));
-		child.stdout?.on("data", (chunk: Buffer | string) => {
-			buffer += chunk.toString();
-
-			const lines = buffer.split("\n");
-
-			buffer = lines.pop() ?? "";
-
-			for (const line of lines) {
-				if (handleLine(line)) return;
-			}
-		});
-		child.stdout?.on("end", () => {
-			if (buffer.trim()) handleLine(buffer);
-
-			buffer = "";
+		child.on("exit", async () => {
+			if (!settled) finish(await check());
 		});
 
-		child.stdin?.on("error", () => finish(false));
+		// It fails to write when the CLI has stopped, which "exit" is for. Not ended
+		// before the token is there: the CLI would stop and drop the renewal.
+		child.stdin?.on("error", () => undefined);
 		child.stdin?.write(
 			JSON.stringify({
 				type: "control_request",
@@ -187,14 +191,6 @@ export async function refreshClaudeToken(cliPath = findClaudeCli()): Promise<boo
 			}) + "\n",
 		);
 	});
-}
-
-function parseLine(line: string): { type?: string; response?: { subtype?: string } } | null {
-	try {
-		return JSON.parse(line) as { type?: string; response?: { subtype?: string } };
-	} catch {
-		return null;
-	}
 }
 
 /** Whether this window made an attempt within the cooldown. */

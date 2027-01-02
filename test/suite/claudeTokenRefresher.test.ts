@@ -14,23 +14,19 @@ import {
 	resetRefreshCooldown,
 } from "../../src/claudeTokenRefresher";
 import { cachePath } from "../../src/sharedCache";
+import { KILL_DELAY_MS } from "../../src/stopProcess";
 
-/** A stand-in for the `claude` process: answers the initialize request with `reply`. */
-function fakeCli(reply: ((written: string)=> string | null) | null) {
-	const child = new EventEmitter() as EventEmitter & {
-		stdin: PassThrough;
-		stdout: PassThrough;
-		kill: sinon.SinonSpy;
-	};
-	child.stdin = new PassThrough();
-	child.stdout = new PassThrough();
-	child.kill = sinon.spy();
-	const written: string[] = [];
-	child.stdin.on("data", (chunk: Buffer) => {
-		written.push(chunk.toString());
-		const line = reply?.(chunk.toString());
-		if (line !== null && line !== undefined) setImmediate(() => child.stdout.write(line));
+/** A stand-in for the `claude` process. It keeps running until `exit` is emitted. */
+function fakeCli() {
+	const child = Object.assign(new EventEmitter(), {
+		stdin: new PassThrough(),
+		kill: sinon.spy(),
+		pid: 1 as number | undefined,
+		exitCode: null,
+		signalCode: null,
 	});
+	const written: string[] = [];
+	child.stdin.on("data", (chunk: Buffer) => written.push(chunk.toString()));
 	return { child, written };
 }
 
@@ -41,6 +37,8 @@ function writeCooldown(entry: { backoffUntil: string; backoffSetAt?: string }): 
 }
 
 const COOLDOWN_PATH = cachePath("claude-token-refresh");
+const renewed = async () => true;
+const notRenewed = async () => false;
 
 suite("claudeTokenRefresher", () => {
 	let spawnStub: sinon.SinonStub;
@@ -85,15 +83,31 @@ suite("claudeTokenRefresher", () => {
 		assert.strictEqual(findClaudeCli("/ext"), undefined);
 	});
 
-	test("asks the CLI to initialize, without the alternate auth env, and resolves on success", async () => {
+	/** Only for what does not wait for streams, which need the real setImmediate and nextTick. */
+	function useClock(): sinon.SinonFakeTimers {
+		clock = sinon.useFakeTimers({ now: Date.now(), toFake: ["Date", "setTimeout", "clearTimeout"] });
+
+		return clock;
+	}
+
+	test("asks the CLI to initialize, without the alternate auth env, and stops it once the token is renewed", async () => {
 		process.env.CLAUDE_CODE_OAUTH_TOKEN = "sk-ant-oat01-long-lived";
 		process.env.ANTHROPIC_API_KEY = "sk-ant-api03-x";
-		const { child, written } = fakeCli(() =>
-			JSON.stringify({ type: "control_response", response: { subtype: "success", response: {} } }) + "\n",
-		);
+		const { child, written } = fakeCli();
 		spawnStub.returns(child);
+		const time = useClock();
+		let stored = false;
 
-		assert.strictEqual(await refreshClaudeToken("/fake/claude"), true);
+		const pending = refreshClaudeToken("/fake/claude", async () => stored);
+		await time.tickAsync(8_000);
+		assert.ok(child.kill.notCalled && !child.stdin.writableEnded, "left alone while the renewal is pending");
+		stored = true;
+		await time.tickAsync(1_000);
+		assert.strictEqual(await pending, true);
+		assert.ok(child.kill.calledOnceWithExactly("SIGTERM"));
+		assert.ok(child.stdin.writableEnded);
+		child.emit("exit", 0);
+		assert.strictEqual(time.countTimers(), 0);
 
 		const [cmd, args, options] = spawnStub.firstCall.args as [string, string[], childProcess.SpawnOptions];
 		assert.strictEqual(cmd, "/fake/claude");
@@ -103,83 +117,87 @@ suite("claudeTokenRefresher", () => {
 		const request = JSON.parse(written.join("").trim());
 		assert.deepStrictEqual(request.request, { subtype: "initialize" });
 		assert.strictEqual(request.type, "control_request");
-		assert.ok(child.kill.called, "the CLI is stopped right after answering");
 	});
 
-	test("resolves false on an error answer, an early exit or a spawn error", async () => {
-		const failing = fakeCli(() =>
-			JSON.stringify({ type: "control_response", response: { subtype: "error", error: "x" } }) + "\n",
-		);
-		spawnStub.returns(failing.child);
-		assert.strictEqual(await refreshClaudeToken("/fake/claude"), false);
+	test("cleans up after an early exit and a spawn error, emitted or thrown", async () => {
+		const time = useClock();
 
-		resetRefreshCooldown();
-		const exiting = fakeCli(null);
+		const exiting = fakeCli();
 		spawnStub.returns(exiting.child);
-		setImmediate(() => exiting.child.emit("close", 1));
-		assert.strictEqual(await refreshClaudeToken("/fake/claude"), false);
+		const early = refreshClaudeToken("/fake/claude", notRenewed);
+		exiting.child.emit("exit", 1);
+		assert.strictEqual(await early, false);
 
 		resetRefreshCooldown();
-		const broken = fakeCli(null);
+		const quick = fakeCli();
+		spawnStub.returns(quick.child);
+		const lastLook = refreshClaudeToken("/fake/claude", renewed);
+		quick.child.emit("exit", 0);
+		assert.strictEqual(await lastLook, true, "looks once more when the CLI stops");
+		quick.child.emit("exit", 0);
+
+		resetRefreshCooldown();
+		const broken = fakeCli();
+		broken.child.pid = undefined;
 		spawnStub.returns(broken.child);
-		setImmediate(() => broken.child.emit("error", new Error("ENOENT")));
-		assert.strictEqual(await refreshClaudeToken("/fake/claude"), false);
+		const failed = refreshClaudeToken("/fake/claude", notRenewed);
+		broken.child.emit("error", new Error("ENOENT"));
+		assert.strictEqual(await failed, false);
 
 		resetRefreshCooldown();
 		spawnStub.throws(new Error("spawn ENOEXEC"));
-		assert.strictEqual(await refreshClaudeToken("/fake/claude"), false);
+		assert.strictEqual(await refreshClaudeToken("/fake/claude", notRenewed), false);
+
+		// The fakes do not stop when told to, so only their kill timers can be left.
+		await time.tickAsync(KILL_DELAY_MS);
+		assert.strictEqual(time.countTimers(), 0);
 	});
 
-	test("ignores noise before the answer, split across chunks", async () => {
-		const answer = JSON.stringify({ type: "control_response", response: { subtype: "success" } });
-		const { child } = fakeCli(() => `not json\n{"type":"system"}\n${answer.slice(0, 10)}`);
+	test("gives up after the timeout, and kills the CLI only if it does not stop by itself", async () => {
+		const time = useClock();
+		const { child } = fakeCli();
 		spawnStub.returns(child);
-		const pending = refreshClaudeToken("/fake/claude");
-		setTimeout(() => child.stdout.write(`${answer.slice(10)}\n`), 5);
-		assert.strictEqual(await pending, true);
-	});
+		const looks = sinon.stub().rejects(new Error("Keychain is locked"));
 
-	test("handles an answer without a trailing newline on stream end and sends SIGKILL on timeout", async () => {
-		const answer = JSON.stringify({ type: "control_response", response: { subtype: "success" } });
-		const { child } = fakeCli(null);
-		spawnStub.returns(child);
-		const pending = refreshClaudeToken("/fake/claude");
-		setImmediate(() => {
-			child.stdout.once("end", () => child.emit("close", 0));
-			child.stdout.write(answer);
-			child.emit("exit", 0);
-			child.stdout.end();
-		});
-		assert.strictEqual(await pending, true);
+		const pending = refreshClaudeToken("/fake/claude", looks, 10_000);
+		await time.tickAsync(9_999);
+		assert.strictEqual(looks.callCount, 9, "goes on when the store cannot be read");
+		assert.ok(child.kill.notCalled);
+		await time.tickAsync(1);
+		assert.strictEqual(await pending, false);
+		assert.ok(child.kill.calledOnceWithExactly("SIGTERM"));
+		await time.tickAsync(KILL_DELAY_MS);
+		assert.ok(child.kill.calledTwice && child.kill.lastCall.calledWithExactly("SIGKILL"));
+		assert.strictEqual(time.countTimers(), 0);
 
 		resetRefreshCooldown();
-		clock = sinon.useFakeTimers({ now: Date.now(), toFake: ["setTimeout", "clearTimeout"] });
-		const hung = fakeCli(null);
-		spawnStub.returns(hung.child);
-		const timedOut = refreshClaudeToken("/fake/claude");
-		await clock.tickAsync(30_000);
-		assert.strictEqual(await timedOut, false);
-		assert.ok(hung.child.kill.calledOnceWithExactly("SIGKILL"));
+		spawnStub.returns(fakeCli().child);
+		const longest = refreshClaudeToken("/fake/claude", notRenewed, 10 * REFRESH_TIMEOUT_MS);
+		await time.tickAsync(REFRESH_TIMEOUT_MS);
+		assert.strictEqual(await longest, false, "other windows do not wait for longer than this");
 	});
 
 	test("does nothing without a CLI, and not twice within the cooldown", async () => {
-		assert.strictEqual(await refreshClaudeToken(""), false);
+		assert.strictEqual(await refreshClaudeToken("", renewed), false);
 		assert.strictEqual(spawnStub.callCount, 0);
 
-		spawnStub.callsFake(() => fakeCli(() =>
-			JSON.stringify({ type: "control_response", response: { subtype: "success" } }) + "\n",
-		).child);
-		clock = sinon.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
-		assert.strictEqual(await refreshClaudeToken("/fake/claude"), true);
-		assert.strictEqual(await refreshClaudeToken("/fake/claude"), false, "within the cooldown");
+		const time = useClock();
+		const attempt = async () => {
+			const pending = refreshClaudeToken("/fake/claude", renewed);
+			await time.tickAsync(1_000);
+			return pending;
+		};
+		spawnStub.callsFake(() => fakeCli().child);
+		assert.strictEqual(await attempt(), true);
+		assert.strictEqual(await attempt(), false, "within the cooldown");
 		assert.strictEqual(spawnStub.callCount, 1);
-		clock.tick(REFRESH_COOLDOWN_MS + 1);
-		assert.strictEqual(await refreshClaudeToken("/fake/claude"), true);
+		time.tick(REFRESH_COOLDOWN_MS + 1);
+		assert.strictEqual(await attempt(), true);
 		assert.strictEqual(spawnStub.callCount, 2);
 
-		clock.setSystemTime(Date.now() - 24 * 3_600_000);
+		time.setSystemTime(Date.now() - 24 * 3_600_000);
 		assert.strictEqual(otherWindowRenewalDeadline(), null);
-		assert.strictEqual(await refreshClaudeToken("/fake/claude"), true, "after the clock was set back");
+		assert.strictEqual(await attempt(), true, "after the clock was set back");
 	});
 
 	test("allows another attempt at the next 5-minute poll", () => {
@@ -187,22 +205,23 @@ suite("claudeTokenRefresher", () => {
 	});
 
 	test("respects a renewal cooldown written by another window in the shared cache", async () => {
-		spawnStub.callsFake(() => fakeCli(() =>
-			JSON.stringify({ type: "control_response", response: { subtype: "success" } }) + "\n",
-		).child);
-
+		spawnStub.callsFake(() => {
+			const { child } = fakeCli();
+			setImmediate(() => child.emit("exit", 0));
+			return child;
+		});
 		writeCooldown({ backoffUntil: new Date(Date.now() + 60_000).toISOString() });
 
-		assert.strictEqual(await refreshClaudeToken("/fake/claude"), false, "blocked by another window's cooldown");
+		assert.strictEqual(await refreshClaudeToken("/fake/claude", renewed), false, "blocked by another window's cooldown");
 		assert.strictEqual(spawnStub.callCount, 0);
 
 		resetRefreshCooldown();
-		assert.strictEqual(await refreshClaudeToken("/fake/claude"), true, "allowed after explicit cooldown reset");
+		assert.strictEqual(await refreshClaudeToken("/fake/claude", renewed), true, "allowed after explicit cooldown reset");
 		assert.strictEqual(spawnStub.callCount, 1);
 
 		resetRefreshCooldown();
 		writeCooldown({ backoffUntil: new Date(Date.now() + 24 * 3_600_000).toISOString() });
-		assert.strictEqual(await refreshClaudeToken("/fake/claude"), true, "set before the clock was set back");
+		assert.strictEqual(await refreshClaudeToken("/fake/claude", renewed), true, "set before the clock was set back");
 	});
 
 	test("tells a renewal in progress in another window from its own or an earlier one", async () => {
@@ -217,10 +236,8 @@ suite("claudeTokenRefresher", () => {
 		assert.strictEqual(otherWindowRenewalDeadline(), null, "over by now");
 
 		resetRefreshCooldown();
-		const broken = fakeCli(null);
-		spawnStub.returns(broken.child);
-		setImmediate(() => broken.child.emit("error", new Error("ENOENT")));
-		assert.strictEqual(await refreshClaudeToken("/fake/claude"), false);
+		spawnStub.throws(new Error("spawn ENOEXEC"));
+		assert.strictEqual(await refreshClaudeToken("/fake/claude", notRenewed), false);
 		assert.strictEqual(otherWindowRenewalDeadline(), null, "its own attempt is not worth waiting for");
 	});
 });

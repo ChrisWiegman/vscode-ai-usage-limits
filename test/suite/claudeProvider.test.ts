@@ -17,8 +17,9 @@ import {
 	extractToken,
 	isExpired,
 } from "../../src/providers/claudeProvider";
-import { RateLimitError } from "../../src/fetchWithRetry";
+import { MAX_FETCH_DURATION_MS, RateLimitError } from "../../src/fetchWithRetry";
 import { tokenKey, CACHE_TTL_MS, cachePath } from "../../src/sharedCache";
+import { PROVIDER_TIMEOUT_MS } from "../../src/types";
 
 const EXTENSION_ID = "anthropic.claude-code";
 
@@ -315,9 +316,9 @@ suite("ClaudeProvider", () => {
 		getExtensionStub.withArgs(EXTENSION_ID).returns({ ...fakeExtension(), extensionPath: "/ext" });
 		let creds = { claudeAiOauth: { accessToken: "sk-ant-oat01-stale" } };
 		serveCredentials(() => creds);
-		refreshStub.callsFake(async () => {
+		refreshStub.callsFake(async (_cli: string, isRenewed: ()=> Promise<boolean>) => {
 			creds = { claudeAiOauth: { accessToken: "sk-ant-oat01-fresh" } };
-			return true;
+			return isRenewed();
 		});
 		fetchStub.onFirstCall().resolves(new Response("unauthorized", { status: 401 }));
 		fetchStub.onSecondCall().resolves(fakeResponse({ five_hour: { utilization: 18 }, seven_day: { utilization: 40 } }));
@@ -368,9 +369,9 @@ suite("ClaudeProvider", () => {
 		assert.strictEqual(failed.budget?.fiveHour?.used, 33);
 
 		const expired = creds;
-		refreshStub.callsFake(async () => {
+		refreshStub.callsFake(async (_cli: string, isRenewed: ()=> Promise<boolean>) => {
 			creds = { claudeAiOauth: { accessToken: "sk-ant-oat01-new", expiresAt: Date.now() + 3_600_000 } };
-			return true;
+			return isRenewed();
 		});
 		fetchStub.rejects(new Error("offline"));
 		const renewedOffline = await provider.getStatus();
@@ -378,9 +379,9 @@ suite("ClaudeProvider", () => {
 		assert.strictEqual(renewedOffline.budget?.fiveHour?.used, 33, "usage cached for the previous token");
 		creds = expired;
 
-		refreshStub.callsFake(async () => {
+		refreshStub.callsFake(async (_cli: string, isRenewed: ()=> Promise<boolean>) => {
 			creds = undefined;
-			return true;
+			return isRenewed();
 		});
 		const signedOut = await provider.getStatus();
 		assert.strictEqual(signedOut.authenticated, false);
@@ -423,16 +424,16 @@ suite("ClaudeProvider", () => {
 		getExtensionStub.withArgs(EXTENSION_ID).returns({ ...fakeExtension(), extensionPath: "/ext" });
 		let creds = { claudeAiOauth: { accessToken: "sk-ant-oat01-old", expiresAt: Date.now() - 3_600_000 } };
 		serveCredentials(() => creds);
-		refreshStub.callsFake(async () => {
+		refreshStub.callsFake(async (_cli: string, isRenewed: ()=> Promise<boolean>) => {
 			creds = { claudeAiOauth: { accessToken: "sk-ant-oat01-new", expiresAt: Date.now() + 8 * 3_600_000 } };
-			return true;
+			return isRenewed();
 		});
 		fetchStub.resolves(fakeResponse({ five_hour: { utilization: 12 }, seven_day: { utilization: 29 } }));
 
 		const status = await provider.getStatus();
 
 		assert.ok(findCliStub.calledOnceWithExactly("/ext"), "looks inside the Claude Code extension");
-		assert.ok(refreshStub.calledOnceWithExactly("/fake/claude"));
+		assert.ok(refreshStub.calledOnce && refreshStub.firstCall.args[0] === "/fake/claude");
 		assert.strictEqual(status.error, null);
 		assert.strictEqual(status.budget!.oneWeek!.used, 29);
 		const auth = (fetchStub.firstCall.args[1] as RequestInit).headers as Record<string, string>;
@@ -504,6 +505,57 @@ suite("ClaudeProvider", () => {
 		await provider.getStatus();
 
 		assert.strictEqual(refreshStub.callCount, 0);
+	});
+
+	test("stops looking once the new token is stored, and after two looks when the sign-in is gone", async () => {
+		getExtensionStub.withArgs(EXTENSION_ID).returns(fakeExtension());
+		const expired = { claudeAiOauth: { accessToken: "sk-ant-oat01-old", expiresAt: Date.now() - 1000 } };
+		const looks: boolean[] = [];
+		let creds: unknown = expired;
+		serveCredentials(() => creds);
+		refreshStub.callsFake(async (_cli: string, isRenewed: ()=> Promise<boolean>) => {
+			looks.push(await isRenewed());
+			creds = {};
+			looks.push(await isRenewed(), await isRenewed());
+			creds = { claudeAiOauth: { accessToken: "sk-ant-oat01-new", expiresAt: Date.now() + 3_600_000 } };
+			looks.push(await isRenewed());
+			return true;
+		});
+		fetchStub.resolves(fakeResponse({ five_hour: { utilization: 12 } }));
+
+		const status = await provider.getStatus();
+
+		assert.deepStrictEqual(looks, [false, false, true, true]);
+		assert.strictEqual(status.budget?.fiveHour?.used, 12);
+	});
+
+	test("leaves time for the usage request, and does not wait long for a token that has not expired", async () => {
+		getExtensionStub.withArgs(EXTENSION_ID).returns(fakeExtension());
+		const clock = sinon.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+
+		try {
+			let expiresAt = Date.now() - 1000;
+			serveCredentials(() => ({ claudeAiOauth: { accessToken: "sk-ant-oat01-old", expiresAt } }));
+			await provider.getStatus();
+			const forExpired = refreshStub.lastCall.args[2] as number;
+			// A last look in the Keychain and the request still have to fit.
+			assert.ok(forExpired >= 20_000 && forExpired + 5_000 + MAX_FETCH_DURATION_MS < PROVIDER_TIMEOUT_MS, String(forExpired));
+
+			expiresAt = Date.now() + 3_600_000;
+			fetchStub.callsFake(async () => fakeResponse({}, 401));
+			assert.strictEqual((await provider.getStatus()).error, REJECTED_TOKEN_MESSAGE);
+			assert.ok(refreshStub.lastCall.args[2] <= 10_000);
+			assert.strictEqual(refreshStub.callCount, 2);
+
+			fetchStub.callsFake(async () => {
+				clock.tick(25_000);
+				return fakeResponse({}, 401);
+			});
+			await provider.getStatus();
+			assert.strictEqual(refreshStub.callCount, 2, "too late to start a renewal");
+		} finally {
+			clock.restore();
+		}
 	});
 
 	test("stores a backoff for a nonsensical Retry-After", async () => {

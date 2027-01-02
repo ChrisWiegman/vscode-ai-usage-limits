@@ -1,7 +1,7 @@
 import * as assert from "assert";
 import * as sinon from "sinon";
 import { stubForSource } from "./stubs";
-import { RateLimitError, fetchWithRetry, readJsonObject } from "../../src/fetchWithRetry";
+import { MAX_FETCH_DURATION_MS, RateLimitError, fetchWithRetry, readJsonObject } from "../../src/fetchWithRetry";
 
 const URL_UNDER_TEST = "https://api.example.com/usage";
 
@@ -92,6 +92,25 @@ suite("fetchWithRetry", () => {
 				assert.ok(Math.abs(err.retryAfter!.getTime() - Date.now() - hours * 3_600_000) < 2_000, header);
 				return true;
 			});
+		}
+	});
+
+	test("does not keep retrying a slow server", async () => {
+		const clock = sinon.useFakeTimers({ now: Date.now() });
+
+		try {
+			fetchStub.callsFake(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 9_000));
+				return new Response(null, { status: 429, headers: { "Retry-After": "5" } });
+			});
+			const startedAt = Date.now();
+			const pending = assert.rejects(fetchWithRetry(URL_UNDER_TEST), RateLimitError);
+			await clock.tickAsync(MAX_FETCH_DURATION_MS);
+			await pending;
+			assert.strictEqual(fetchStub.callCount, 1);
+			assert.ok(Date.now() - startedAt <= MAX_FETCH_DURATION_MS);
+		} finally {
+			clock.restore();
 		}
 	});
 

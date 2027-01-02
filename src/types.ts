@@ -37,6 +37,10 @@ export interface BudgetInfo {
 	fetchedAt?: Date;
 }
 
+/** Upper bound for getting one provider's status. Has to leave room for renewing
+ *  an expired Claude token before the usage request itself. */
+export const PROVIDER_TIMEOUT_MS = 60_000;
+
 /**
  * The full status of a single AI service provider.
  */

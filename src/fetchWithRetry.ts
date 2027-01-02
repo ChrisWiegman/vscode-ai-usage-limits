@@ -18,6 +18,12 @@ const MAX_RETRY_DELAY_MS = 5_000;
  *  stop all requests for good, or not even fit in a date. */
 const MAX_RETRY_AFTER_MS = 24 * 60 * 60 * 1000;
 
+/** No retry starts later than this after the first attempt. */
+const RETRY_WINDOW_MS = 10_000;
+
+/** The longest that a request can take, with its retries and reading the answer. */
+export const MAX_FETCH_DURATION_MS = RETRY_WINDOW_MS + FETCH_TIMEOUT_MS;
+
 /** Thrown when the API returns 429 and all retry attempts are exhausted. */
 export class RateLimitError extends Error {
 	readonly retryAfter: Date | null;
@@ -35,6 +41,7 @@ export async function fetchWithRetry(
 	url: string,
 	init?: RequestInit,
 ): Promise<Response> {
+	const startedAt = Date.now();
 	let attempt = 0;
 
 	while (true) {
@@ -65,6 +72,10 @@ export async function fetchWithRetry(
 
 		if (delayMs > MAX_RETRY_DELAY_MS) {
 			throw new RateLimitError(new Date(Date.now() + delayMs));
+		}
+
+		if (Date.now() - startedAt + delayMs > RETRY_WINDOW_MS) {
+			throw new RateLimitError(retryAfterMs !== null ? new Date(Date.now() + retryAfterMs) : null);
 		}
 
 		await sleep(delayMs);

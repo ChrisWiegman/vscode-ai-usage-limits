@@ -5,17 +5,13 @@ import { ClaudeProvider } from "./providers/claudeProvider";
 import { OpenAIProvider } from "./providers/openaiProvider";
 import { clearCache } from "./sharedCache";
 import { StatusBarManager } from "./statusBarManager";
-import { ProviderStatus } from "./types";
+import { PROVIDER_TIMEOUT_MS, ProviderStatus } from "./types";
 
 /** How often (ms) to poll for updated budget information. */
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 
 /** A poll this late did not just get delayed: the computer was asleep. */
 const POLL_OVERDUE_MS = 10_000;
-
-/** Upper bound for one provider's status. Has to leave room for renewing an
- *  expired Claude token (up to 30s) before the usage request itself. */
-const PROVIDER_TIMEOUT_MS = 60_000;
 
 const SHOW_OUTPUT_COMMAND = "ai-limits.showOutput";
 const OPEN_CLAUDE_SETTINGS_COMMAND = "ai-limits.openClaudeSettings";

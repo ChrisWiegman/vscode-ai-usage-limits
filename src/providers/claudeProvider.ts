@@ -27,10 +27,15 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { claudeConfigDir } from "../claudePaths";
 import { ClaudeUsage, estimateClaudeCost } from "../claudePricing";
-import { findClaudeCli, otherWindowRenewalDeadline, refreshClaudeToken } from "../claudeTokenRefresher";
-import { RateLimitError, fetchWithRetry, readJsonObject } from "../fetchWithRetry";
+import {
+	RENEWAL_CHECK_INTERVAL_MS,
+	findClaudeCli,
+	otherWindowRenewalDeadline,
+	refreshClaudeToken,
+} from "../claudeTokenRefresher";
+import { MAX_FETCH_DURATION_MS, RateLimitError, fetchWithRetry, readJsonObject } from "../fetchWithRetry";
 import { DEFAULT_BACKOFF_MS, getRateLimitBackoff, readCache, readLastKnown, tokenKey, writeCache, writeRateLimitBackoff } from "../sharedCache";
-import { BudgetInfo, MonthlySpend, ProviderStatus, UsagePeriod } from "../types";
+import { BudgetInfo, MonthlySpend, PROVIDER_TIMEOUT_MS, ProviderStatus, UsagePeriod } from "../types";
 
 const EXTENSION_ID = "anthropic.claude-code";
 const API_BASE = "https://api.anthropic.com";
@@ -69,8 +74,12 @@ class RejectedTokenError extends Error {
 /** A token this close to expiry is treated as expired. */
 const EXPIRY_MARGIN_MS = 60_000;
 
-/** How often to look for the token that another window is renewing. */
-const RENEWAL_CHECK_INTERVAL_MS = 1_000;
+/** When a renewal has to be over, counted from the start, to leave time for a last
+ *  look in the store and for the usage request. */
+const RENEWAL_DEADLINE_MS = PROVIDER_TIMEOUT_MS - MAX_FETCH_DURATION_MS - 10_000;
+
+/** How long to wait for a new token when the rejected one has not expired yet. */
+const REJECTED_RENEWAL_TIMEOUT_MS = 10_000;
 
 interface ClaudeOAuthUsageWindow {
 	utilization?: number | null;
@@ -120,74 +129,62 @@ export class ClaudeProvider {
 			return notAvailable();
 		}
 
-		let credential = await this.resolveCredential();
+		return this.readStatus(extension.extensionPath);
+	}
 
-		if (credential === undefined) {
-			return { available: true, authenticated: false, budget: null, error: null };
-		}
+	private async readStatus(extensionPath: string): Promise<ProviderStatus> {
+		const renewBy = Date.now() + RENEWAL_DEADLINE_MS;
+		const stored = await this.resolveCredential();
 
-		// Set once the stored token had to be renewed.
-		let previousToken: string | undefined;
+		if (stored === undefined) return signedOut();
+
+		/** A status with `err`, for when `credential` could not be used. */
+		const failed = (err: unknown, credential: StoredCredential): ProviderStatus => {
+			// Usage is cached per token, so a new one has none of its own yet.
+			const budget = readLastKnown(tokenKey(credential.token))
+				?? readLastKnown(tokenKey(stored.token));
+
+			return {
+				available: true,
+				authenticated: true,
+				budget,
+				error: err instanceof Error ? err.message : String(err),
+			};
+		};
+
+		const fetchStatus = async ({ token }: StoredCredential): Promise<ProviderStatus> => {
+			const budget = await this.fetchBudget(token);
+
+			return { available: true, authenticated: true, budget, error: null };
+		};
+
+		let deadline = renewBy;
 
 		// An expired token is rejected by the usage endpoint (often as HTTP 429,
 		// which reads as an endless rate limit): renew it first, and never send it.
-		if (isExpired(credential)) {
-			previousToken = credential.token;
-			credential = await this.renewCredential(credential, extension.extensionPath);
+		if (!isExpired(stored)) {
+			try {
+				return await fetchStatus(stored);
+			} catch (err) {
+				// By its expiry there is nothing to renew, so it is not worth a long wait.
+				deadline = Date.now() + REJECTED_RENEWAL_TIMEOUT_MS;
 
-			if (credential === undefined) {
-				return { available: true, authenticated: false, budget: null, error: null };
-			}
-
-			if (isExpired(credential)) {
-				return {
-					available: true,
-					authenticated: true,
-					budget: readLastKnown(tokenKey(previousToken)),
-					error: EXPIRED_TOKEN_MESSAGE,
-				};
+				if (!(err instanceof RejectedTokenError) || deadline > renewBy) return failed(err, stored);
 			}
 		}
 
+		const renewed = await this.renewCredential(stored, extensionPath, deadline);
+
+		if (renewed === undefined) return signedOut();
+
+		if (isExpired(renewed)) return failed(new Error(EXPIRED_TOKEN_MESSAGE), renewed);
+
+		if (renewed.token === stored.token && !isExpired(stored)) return failed(new RejectedTokenError(), stored);
+
 		try {
-			const budget = await this.fetchBudget(credential.token);
-
-			return { available: true, authenticated: true, budget, error: null };
+			return await fetchStatus(renewed);
 		} catch (err) {
-			if (err instanceof RejectedTokenError && previousToken === undefined) {
-				const rejectedToken = credential.token;
-
-				const refreshed = await this.renewCredential(credential, extension.extensionPath);
-
-				if (refreshed === undefined) {
-					return { available: true, authenticated: false, budget: null, error: null };
-				}
-
-				if (!isExpired(refreshed) && refreshed.token !== rejectedToken) {
-					try {
-						const budget = await this.fetchBudget(refreshed.token);
-
-						return { available: true, authenticated: true, budget, error: null };
-					} catch (retryErr) {
-						const retryMessage = retryErr instanceof Error ? retryErr.message : String(retryErr);
-
-						return {
-							available: true,
-							authenticated: true,
-							budget: readLastKnown(tokenKey(refreshed.token)) ?? readLastKnown(tokenKey(rejectedToken)),
-							error: retryMessage,
-						};
-					}
-				}
-			}
-
-			const message = err instanceof Error ? err.message : String(err);
-
-			// Usage is cached per token, so a new one has none of its own yet.
-			const budget = readLastKnown(tokenKey(credential.token))
-				?? (previousToken === undefined ? null : readLastKnown(tokenKey(previousToken)));
-
-			return { available: true, authenticated: true, budget, error: message };
+			return failed(err, renewed);
 		}
 	}
 
@@ -195,14 +192,32 @@ export class ClaudeProvider {
 	 * Has Claude Code renew the stored credential, or waits for another window that
 	 * is already doing so. Resolves to what is stored then, which can still be `stale`.
 	 */
-	private async renewCredential(stale: StoredCredential, extensionPath: string): Promise<StoredCredential | undefined> {
-		const renewed = await refreshClaudeToken(findClaudeCli(extensionPath));
-		const deadline = renewed ? null : otherWindowRenewalDeadline();
-		let current = await this.resolveCredential();
+	private async renewCredential(
+		stale: StoredCredential,
+		extensionPath: string,
+		deadline: number,
+	): Promise<StoredCredential | undefined> {
+		let current: StoredCredential | undefined = stale;
 
-		while (deadline !== null && current?.token === stale.token && Date.now() < deadline) {
-			await new Promise((resolve) => setTimeout(resolve, RENEWAL_CHECK_INTERVAL_MS));
+		const isRenewed = async (): Promise<boolean> => {
+			const previous = current;
+
 			current = await this.resolveCredential();
+
+			if (current && isOAuthToken(current.token)) {
+				return !isExpired(current) && (current.token !== stale.token || isExpired(stale));
+			}
+
+			// Signed out, or a file that was read while it was being written.
+			return current?.token === previous?.token;
+		};
+
+		if (!await refreshClaudeToken(findClaudeCli(extensionPath), isRenewed, deadline - Date.now())) {
+			const waitUntil = Math.min(otherWindowRenewalDeadline() ?? 0, deadline);
+
+			while (!await isRenewed() && Date.now() < waitUntil) {
+				await new Promise((resolve) => setTimeout(resolve, RENEWAL_CHECK_INTERVAL_MS));
+			}
 		}
 
 		return current;
@@ -295,12 +310,10 @@ export class ClaudeProvider {
 	}
 
 	private async fetchFreshBudget(accessToken: string): Promise<BudgetInfo> {
-		const isOAuthToken = accessToken.startsWith("sk-ant-oat");
-
 		// OAuth tokens surface percentage utilization via a dedicated endpoint.
 		// If that endpoint is unavailable we return no data — the JSONL cost
 		// estimates are meaningless for subscription users who see percentages.
-		if (isOAuthToken) {
+		if (isOAuthToken(accessToken)) {
 			return (await this.fetchOAuthUsage(accessToken)) ?? { fiveHour: null, oneWeek: null };
 		}
 
@@ -402,6 +415,15 @@ export class ClaudeProvider {
 
 function notAvailable(): ProviderStatus {
 	return { available: false, authenticated: false, budget: null, error: null };
+}
+
+function signedOut(): ProviderStatus {
+	return { available: true, authenticated: false, budget: null, error: null };
+}
+
+/** True for a subscription's token. Anything else is an API key, which is never sent anywhere. */
+function isOAuthToken(token: string): boolean {
+	return token.startsWith("sk-ant-oat");
 }
 
 /**
