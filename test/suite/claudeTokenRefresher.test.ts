@@ -124,6 +124,10 @@ suite("claudeTokenRefresher", () => {
 		spawnStub.returns(broken.child);
 		setImmediate(() => broken.child.emit("error", new Error("ENOENT")));
 		assert.strictEqual(await refreshClaudeToken("/fake/claude"), false);
+
+		resetRefreshCooldown();
+		spawnStub.throws(new Error("spawn ENOEXEC"));
+		assert.strictEqual(await refreshClaudeToken("/fake/claude"), false);
 	});
 
 	test("ignores noise before the answer, split across chunks", async () => {

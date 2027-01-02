@@ -92,6 +92,9 @@ suite("codexRateLimits", () => {
 		spawnStub.returns(broken.child);
 		setImmediate(() => broken.child.emit("error", new Error("ENOENT")));
 		await assert.rejects(readCodexRateLimits("/fake/codex"), /ENOENT/);
+
+		spawnStub.throws(new Error("spawn ENOEXEC"));
+		await assert.rejects(readCodexRateLimits("/fake/codex"), /^Error: Could not read usage from Codex: spawn ENOEXEC$/);
 	});
 
 	test("stops after settling, flushes unterminated final output, and sends SIGKILL on timeout", async () => {

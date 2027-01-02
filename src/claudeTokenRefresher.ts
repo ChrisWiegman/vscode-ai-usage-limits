@@ -15,7 +15,7 @@
  * writes the refresh token itself.
  */
 
-import { spawn } from "child_process";
+import { ChildProcess, spawn } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -127,15 +127,22 @@ export async function refreshClaudeToken(cliPath = findClaudeCli()): Promise<boo
 
 	for (const name of ALTERNATE_AUTH_ENV) delete env[name];
 
-	return new Promise<boolean>((resolve) => {
-		let settled = false;
-		let buffer = "";
+	let child: ChildProcess;
 
-		const child = spawn(
+	try {
+		child = spawn(
 			cliPath,
 			["--output-format", "stream-json", "--verbose", "--input-format", "stream-json"],
 			{ env, cwd: os.tmpdir(), stdio: ["pipe", "pipe", "ignore"], windowsHide: true },
 		);
+	} catch {
+		// Some failures, such as a damaged file, are thrown instead of emitted.
+		return false;
+	}
+
+	return new Promise<boolean>((resolve) => {
+		let settled = false;
+		let buffer = "";
 
 		const finish = (ok: boolean, signal?: NodeJS.Signals) => {
 			if (settled) return;

@@ -105,5 +105,8 @@ suite("antigravityUsage", () => {
 
 		reply(Object.assign(new Error("killed"), { killed: true }), "", "");
 		await assert.rejects(readAntigravityUsage("/fake/agy"), /did not answer in time/);
+
+		execFile.throws(new Error("spawn ENOEXEC"));
+		await assert.rejects(readAntigravityUsage("/fake/agy"), /Could not read usage from Antigravity: spawn ENOEXEC/);
 	});
 });

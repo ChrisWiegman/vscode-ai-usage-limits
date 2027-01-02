@@ -1,0 +1,3 @@
+kind: Bug Fixes
+body: "Show a proper error when the Claude, Codex or Antigravity CLI is damaged and cannot be started"
+time: 2027-01-01T18:48:00.000000-06:00

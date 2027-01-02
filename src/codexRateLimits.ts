@@ -6,7 +6,7 @@
  * Codex handles its own sign-in, including renewing it.
  */
 
-import { spawn } from "child_process";
+import { ChildProcess, spawn } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -70,19 +70,26 @@ export function findCodexCli(extensionPath: string | undefined): string | undefi
 
 /** Resolves to the general Codex limits. Rejects when Codex cannot tell. */
 export async function readCodexRateLimits(cliPath: string): Promise<CodexAppServerLimits> {
-	return new Promise((resolve, reject) => {
-		let settled = false;
-		let buffer = "";
+	let child: ChildProcess;
 
-		const child = spawn(cliPath, ["app-server"], {
+	try {
+		child = spawn(cliPath, ["app-server"], {
 			cwd: os.tmpdir(),
 			stdio: ["pipe", "pipe", "ignore"],
 			windowsHide: true,
 		});
+	} catch (err) {
+		// Some failures, such as a damaged file, are thrown instead of emitted.
+		throw failure(err instanceof Error ? err.message : String(err));
+	}
+
+	return new Promise((resolve, reject) => {
+		let settled = false;
+		let buffer = "";
 
 		const stop = (signal?: NodeJS.Signals) => {
 			clearTimeout(timer);
-			child.stdin.end();
+			child.stdin?.end();
 			child.kill(signal);
 		};
 		const succeed = (limits: CodexAppServerLimits) => {
@@ -97,10 +104,10 @@ export async function readCodexRateLimits(cliPath: string): Promise<CodexAppServ
 
 			settled = true;
 			stop(signal);
-			reject(new Error(`Could not read usage from Codex: ${reason}`));
+			reject(failure(reason));
 		};
 		const send = (message: object) => {
-			if (!settled) child.stdin.write(JSON.stringify(message) + "\n");
+			if (!settled) child.stdin?.write(JSON.stringify(message) + "\n");
 		};
 		const handleLine = (line: string): boolean => {
 			const message = parseLine(line);
@@ -135,8 +142,8 @@ export async function readCodexRateLimits(cliPath: string): Promise<CodexAppServ
 
 		child.on("error", (err) => fail(err.message));
 		child.on("close", () => fail("it stopped unexpectedly"));
-		child.stdin.on("error", (err) => fail(err.message));
-		child.stdout.on("data", (chunk: Buffer | string) => {
+		child.stdin?.on("error", (err) => fail(err.message));
+		child.stdout?.on("data", (chunk: Buffer | string) => {
 			buffer += chunk.toString();
 
 			const lines = buffer.split("\n");
@@ -147,7 +154,7 @@ export async function readCodexRateLimits(cliPath: string): Promise<CodexAppServ
 				if (handleLine(line)) return;
 			}
 		});
-		child.stdout.on("end", () => {
+		child.stdout?.on("end", () => {
 			if (buffer.trim()) handleLine(buffer);
 
 			buffer = "";
@@ -159,6 +166,10 @@ export async function readCodexRateLimits(cliPath: string): Promise<CodexAppServ
 			params: { clientInfo: { name: "ai-usage-limits", version: "1.0.0" } },
 		});
 	});
+}
+
+function failure(reason: string): Error {
+	return new Error(`Could not read usage from Codex: ${reason}`);
 }
 
 function parseLine(line: string): AppServerMessage | null {

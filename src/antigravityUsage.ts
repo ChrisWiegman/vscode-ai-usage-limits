@@ -6,7 +6,7 @@
  * software to use its credentials, so this extension must never read them.
  */
 
-import { execFile } from "child_process";
+import { ExecFileException, execFile } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -79,7 +79,7 @@ export async function readAntigravityUsage(cliPath: string): Promise<BudgetInfo>
 			windowsHide: true,
 		};
 
-		const child = execFile(cliPath, args, options, (err, stdout, stderr) => {
+		const handleExit = (err: ExecFileException | null, stdout: string, stderr: string) => {
 			if (err) {
 				if (/sign in/i.test(`${stderr}\n${stdout}`)) {
 					reject(new NotSignedInError("Not signed in to Antigravity"));
@@ -97,9 +97,14 @@ export async function readAntigravityUsage(cliPath: string): Promise<BudgetInfo>
 			} catch (parseError) {
 				reject(parseError as Error);
 			}
-		});
+		};
 
-		child.stdin?.end();
+		try {
+			execFile(cliPath, args, options, handleExit).stdin?.end();
+		} catch (err) {
+			// Some failures to start it, such as a damaged file, are thrown instead.
+			handleExit(err as ExecFileException, "", "");
+		}
 	});
 }
 
