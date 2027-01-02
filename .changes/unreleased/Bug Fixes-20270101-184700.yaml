@@ -1,3 +1,0 @@
-kind: Bug Fixes
-body: "Show clear messages when a network sign-in page or proxy answers instead of Claude or OpenAI, or when an answer takes too long"
-time: 2027-01-01T18:47:00.000000-06:00

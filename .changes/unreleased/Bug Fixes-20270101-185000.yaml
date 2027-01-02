@@ -1,3 +1,0 @@
-kind: Bug Fixes
-body: "Fix windows that refresh at the same time losing each other's cached usage"
-time: 2027-01-01T18:50:00.000000-06:00

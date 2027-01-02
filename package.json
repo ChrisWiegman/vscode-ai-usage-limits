@@ -2,7 +2,7 @@
   "name": "ai-usage-limits",
   "displayName": "AI Usage Limits",
   "description": "Shows Claude, Codex and Gemini usage budgets in the VS Code status bar using existing extension logins",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "publisher": "ChrisWiegman",
   "license": "MIT",
   "repository": {

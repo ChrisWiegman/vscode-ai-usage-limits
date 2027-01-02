@@ -1,3 +1,0 @@
-kind: Bug Fixes
-body: "Fix Claude sign-in renewal and refreshes after a rate limit being blocked after the computer's clock was set back"
-time: 2027-01-01T18:49:00.000000-06:00
