@@ -255,6 +255,18 @@ suite("StatusBarManager", () => {
 		assert.ok(tooltip.includes("rate limited") && tooltip.includes("last known usage"), tooltip);
 	});
 
+	test("does not show the usage of one account for another, also after a failure without an account", () => {
+		const usage = { ...percentStatus(minutesFromNow(-10), minutesFromNow(60)), accountKey: "a" };
+
+		manager.updateClaude(usage);
+		manager.updateClaude({ ...failure, accountKey: "a" });
+		assert.strictEqual(item.text, "✳ 5h: 40% 7d: 7% ⚠");
+		manager.updateClaude(failure);
+		assert.strictEqual(item.text, "✳ 5h: 40% 7d: 7% ⚠", "such as a timeout");
+		manager.updateClaude({ ...failure, accountKey: "b" });
+		assert.strictEqual(item.text, "✳ error");
+	});
+
 	test("shows the monthly spend of an account without windows, also after a failed refresh", () => {
 		manager.updateClaude({
 			available: true,

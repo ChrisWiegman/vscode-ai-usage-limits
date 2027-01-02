@@ -250,12 +250,17 @@ export class StatusBarManager implements vscode.Disposable {
 
 /**
  * On an error, carries over the usage shown before, so that a passing failure
- * such as a rate limit does not hide it.
+ * such as a rate limit does not hide it. Never that of another account.
  */
 function withLastKnownBudget(status: ProviderStatus, previous: ProviderStatus | null): ProviderStatus {
-	if (!status.error || status.budget) return status;
+	if (!status.error || status.budget || !previous) return status;
 
-	return { ...status, budget: lastKnownBudget(previous?.budget) };
+	// A failure such as a timeout does not say which account it is about.
+	const accountKey = status.accountKey ?? previous.accountKey;
+
+	if (accountKey !== previous.accountKey && previous.accountKey !== undefined) return status;
+
+	return { ...status, accountKey, budget: lastKnownBudget(previous.budget) };
 }
 
 /** Clock times rather than "5m ago": the tooltip is not rebuilt when it is opened. */

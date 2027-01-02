@@ -51,7 +51,7 @@ const USAGE_FETCH_CONCURRENCY = 4;
 interface CodexAuth {
 	auth_mode?: string;
 	OPENAI_API_KEY?: string;
-	tokens?: { access_token?: string };
+	tokens?: { access_token?: string; account_id?: string };
 }
 
 interface CodexSessionEvent {
@@ -94,20 +94,23 @@ export class OpenAIProvider {
 			return notAvailable();
 		}
 
-		const token = this.resolveToken();
+		const auth = readCodexAuth();
+		const token = selectToken(auth);
 
 		if (token === undefined) {
 			return { available: true, authenticated: false, budget: null, error: null };
 		}
 
+		const accountKey = codexAccountKey(token, auth?.tokens?.account_id);
+
 		try {
 			const budget = await this.fetchBudget(token, findCodexCli(extension.extensionPath));
 
-			return { available: true, authenticated: true, budget, error: null };
+			return { available: true, authenticated: true, budget, error: null, accountKey };
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
 
-			return { available: true, authenticated: true, budget: readLastKnown(tokenKey(token)), error: message };
+			return { available: true, authenticated: true, budget: readLastKnown(tokenKey(token)), error: message, accountKey };
 		}
 	}
 
@@ -117,24 +120,7 @@ export class OpenAIProvider {
    * Returns undefined if the file is absent or contains no usable key.
    */
 	resolveToken(): string | undefined {
-		const codexHome = codexHomeDir();
-		const authFile = path.join(codexHome, "auth.json");
-
-		try {
-			const raw = fs.readFileSync(authFile, "utf8");
-			const auth = JSON.parse(raw) as CodexAuth;
-
-			// A ChatGPT sign-in can leave an API key in the file that Codex does not use.
-			if (auth?.auth_mode === "chatgpt" && auth.tokens?.access_token) return auth.tokens.access_token;
-
-			if (auth?.OPENAI_API_KEY) return auth.OPENAI_API_KEY;
-
-			if (auth?.tokens?.access_token) return auth.tokens.access_token;
-		} catch {
-			// File absent or parse error.
-		}
-
-		return undefined;
+		return selectToken(readCodexAuth());
 	}
 
 	/** `cliPath` is the `codex` CLI to ask for the limits of a ChatGPT sign-in, if there is one. */
@@ -295,6 +281,42 @@ function notAvailable(): ProviderStatus {
 /** Codex's own directory: `$CODEX_HOME`, or `~/.codex`. Like Codex, takes an empty value as unset. */
 function codexHomeDir(): string {
 	return process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
+}
+
+function readCodexAuth(): CodexAuth | null {
+	try {
+		return JSON.parse(fs.readFileSync(path.join(codexHomeDir(), "auth.json"), "utf8")) as CodexAuth | null;
+	} catch {
+		// File absent or parse error.
+		return null;
+	}
+}
+
+function selectToken(auth: CodexAuth | null): string | undefined {
+	// A ChatGPT sign-in can leave an API key in the file that Codex does not use.
+	if (auth?.auth_mode === "chatgpt" && auth.tokens?.access_token) return auth.tokens.access_token;
+
+	return auth?.OPENAI_API_KEY || auth?.tokens?.access_token || undefined;
+}
+
+/**
+ * Tells accounts apart, without giving away the token. ChatGPT tokens are renewed
+ * now and then, but the workspace and the user in them stay the same.
+ */
+function codexAccountKey(token: string, accountId: string | undefined): string {
+	if (!isJwt(token)) return tokenKey(token);
+
+	let user: string | undefined;
+
+	try {
+		const claims = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()) as { sub?: string } | null;
+
+		user = claims?.sub;
+	} catch {
+		// Not readable – go by the workspace alone.
+	}
+
+	return tokenKey(accountId || user ? `${accountId ?? ""}:${user ?? ""}` : token);
 }
 
 /** What OpenAI says about an error, or "" when that is not meant for people. */

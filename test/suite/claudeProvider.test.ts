@@ -618,6 +618,7 @@ suite("ClaudeProvider", () => {
 		keychain["Claude Code-credentials"] = securityFailure(36);
 		const locked = await provider.getStatus();
 		assert.match(locked.error!, /Keychain: error 36/);
+		assert.strictEqual(locked.accountKey, undefined, "so that the last known usage stays");
 
 		readFileSyncStub.resetBehavior();
 		serveCredentials(() => ({ claudeAiOauth: { accessToken: "sk-ant-oat01-file" } }));
@@ -689,6 +690,45 @@ suite("ClaudeProvider", () => {
 		fetchStub.resolves(new Response(null, { status: 429, headers: { "Retry-After": "99999999999999" } }));
 		await assert.rejects(provider.fetchBudget("sk-ant-oat01-test"), RateLimitError);
 		assert.ok(JSON.parse(writeFileSyncStub.firstCall.args[1] as string).backoffUntil);
+	});
+
+	// -------------------------------------------------------------------------
+	// getStatus – accounts
+	// -------------------------------------------------------------------------
+
+	test("tells accounts apart, but not the tokens of one account", async () => {
+		getExtensionStub.withArgs(EXTENSION_ID).returns(fakeExtension());
+		let token = "sk-ant-oat01-a1";
+		let expiresAt = Date.now() + 3_600_000;
+		let accountUuid: string | undefined;
+		readFileSyncStub.callsFake((file: string) => {
+			if (file.endsWith(".credentials.json")) return JSON.stringify({ claudeAiOauth: { accessToken: token, expiresAt } });
+			if (file.endsWith(".claude.json") && accountUuid) return JSON.stringify({ oauthAccount: { accountUuid } });
+			throw new Error("ENOENT");
+		});
+		fetchStub.callsFake(async () => fakeResponse({ five_hour: { utilization: 3 } }));
+		const account = async () => (await provider.getStatus()).accountKey;
+
+		const first = await account();
+		assert.ok(first && !first.includes("sk-ant"));
+		expiresAt = Date.now() - 1000;
+		refreshStub.callsFake(async (_cli: string, isRenewed: ()=> Promise<boolean>) => {
+			token = "sk-ant-oat01-a2";
+			expiresAt = Date.now() + 3_600_000;
+			return isRenewed();
+		});
+		assert.strictEqual(await account(), first, "renewed here");
+		token = "sk-ant-oat01-b1";
+		assert.notStrictEqual(await account(), first, "another sign-in");
+
+		accountUuid = "uuid-a";
+		const known = await account();
+		token = "sk-ant-oat01-b2";
+		assert.strictEqual(await account(), known, "renewed by Claude Code");
+		accountUuid = "uuid-b";
+		fetchStub.rejects(new Error("offline"));
+		const failed = await provider.getStatus();
+		assert.ok(failed.error && failed.accountKey !== known);
 	});
 
 	// -------------------------------------------------------------------------

@@ -53,4 +53,6 @@ export interface ProviderStatus {
 	budget: BudgetInfo | null;
 	/** Human-readable error message, or null when healthy. */
 	error: string | null;
+	/** Tells accounts apart, as a hash. Absent when it is not known which account this is about. */
+	accountKey?: string;
 }

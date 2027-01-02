@@ -72,6 +72,7 @@ interface ClaudeCredentials {
 /** What is of use here in Claude Code's global configuration file. */
 interface ClaudeConfig {
 	primaryApiKey?: unknown;
+	oauthAccount?: { accountUuid?: string; organizationUuid?: string } | null;
 }
 
 /** A stored token, with when it expires (epoch ms) when the store says so. */
@@ -154,6 +155,9 @@ interface ClaudeProjectEvent {
 }
 
 export class ClaudeProvider {
+	/** The accounts of renewed tokens (both hashed), for when Claude Code has none on record. */
+	private readonly renewedAccounts = new Map<string, string>();
+
 	async getStatus(): Promise<ProviderStatus> {
 		const extension = vscode.extensions.getExtension(EXTENSION_ID);
 
@@ -166,7 +170,7 @@ export class ClaudeProvider {
 		} catch (err) {
 			if (!(err instanceof KeychainError)) throw err;
 
-			// Not known to be signed out.
+			// Not known to be signed out, nor which account it is.
 			return { available: true, authenticated: true, budget: null, error: err.message };
 		}
 	}
@@ -178,24 +182,29 @@ export class ClaudeProvider {
 
 		if (stored === undefined) return signedOut();
 
+		const storedAccount = this.accountKey(stored.token);
+
 		/** A status with `err`, for when `credential` could not be used. */
 		const failed = (err: unknown, credential: StoredCredential): ProviderStatus => {
+			const accountKey = this.accountKey(credential.token);
+
 			// Usage is cached per token, so a new one has none of its own yet.
 			const budget = readLastKnown(tokenKey(credential.token))
-				?? readLastKnown(tokenKey(stored.token));
+				?? (accountKey === storedAccount ? readLastKnown(tokenKey(stored.token)) : null);
 
 			return {
 				available: true,
 				authenticated: true,
 				budget,
 				error: err instanceof Error ? err.message : String(err),
+				accountKey,
 			};
 		};
 
 		const fetchStatus = async ({ token }: StoredCredential): Promise<ProviderStatus> => {
 			const budget = await this.fetchBudget(token);
 
-			return { available: true, authenticated: true, budget, error: null };
+			return { available: true, authenticated: true, budget, error: null, accountKey: this.accountKey(token) };
 		};
 
 		let deadline = renewBy;
@@ -237,6 +246,7 @@ export class ClaudeProvider {
 		extensionPath: string,
 		deadline: number,
 	): Promise<StoredCredential | undefined> {
+		const account = this.accountKey(stale.token);
 		let current: StoredCredential | undefined = stale;
 		let failure: unknown;
 
@@ -270,7 +280,21 @@ export class ClaudeProvider {
 
 		if (failure !== undefined) throw failure;
 
+		if (current && isOAuthToken(current.token)) this.renewedAccounts.set(tokenKey(current.token), account);
+
 		return current;
+	}
+
+	/**
+	 * Tells accounts apart, without giving away the token. Tokens change with every
+	 * renewal, so the account that Claude Code has on record comes first.
+	 */
+	private accountKey(token: string): string {
+		const { accountUuid, organizationUuid } = (isOAuthToken(token) && readClaudeConfig().oauthAccount) || {};
+
+		if (accountUuid) return tokenKey(`${accountUuid}:${organizationUuid ?? ""}`);
+
+		return this.renewedAccounts.get(tokenKey(token)) ?? tokenKey(token);
 	}
 
 	/**

@@ -269,6 +269,23 @@ suite("OpenAIProvider", () => {
 		assert.ok(wait > 4 * 60_000 && wait < 5 * 60_000 - 10_000, String(wait));
 	});
 
+	test("tells accounts apart, but not the tokens of one account", async () => {
+		getExtensionStub.withArgs(EXTENSION_ID).returns(fakeExtension());
+		const account = async (sub: string, account_id: string, signature: string) => {
+			const claims = Buffer.from(JSON.stringify({ sub })).toString("base64url");
+			const tokens = { access_token: `eyJ.${claims}.${signature}`, account_id };
+			readFileSyncStub.returns(JSON.stringify({ auth_mode: "chatgpt", tokens }));
+
+			return (await provider.getStatus()).accountKey;
+		};
+
+		const first = await account("me", "work", "1");
+		assert.ok(first);
+		assert.strictEqual(await account("me", "work", "2"), first);
+		assert.notStrictEqual(await account("me", "home", "1"), first);
+		assert.notStrictEqual(await account("you", "work", "1"), first);
+	});
+
 	test("fetches each day once and counts today's usage in full for the 7-day window", async () => {
 		const today = new Date().toISOString().slice(0, 10);
 		fetchStub.callsFake(async (input: unknown) => {
