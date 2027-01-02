@@ -183,24 +183,27 @@ suite("OpenAIProvider", () => {
 		assert.ok(Math.abs(Date.now() - 60_000 - budget.fetchedAt!.getTime()) < 5_000, "dated when Codex recorded it");
 	});
 
-	test("looks past a newer session that has no rate limits yet", async () => {
-		readdirAsyncStub.resolves(["new.jsonl", "old.jsonl"].map((name) => ({
-			name,
+	/** Serves session files with these contents, newest first. */
+	function serveSessions(...contents: string[]): void {
+		readdirAsyncStub.resolves(contents.map((_, index) => ({
+			name: `${index}.jsonl`,
 			isDirectory: () => false,
 			isFile: () => true,
 		})));
-		statAsyncStub.callsFake(async (file: string) => ({
-			mtimeMs: Date.now() - (file.endsWith("new.jsonl") ? 0 : 60_000),
-		}));
-		readFileAsyncStub.callsFake(async (file: string) => {
-			if (file.endsWith("new.jsonl")) return JSON.stringify({ type: "session_meta" });
-			if (file.endsWith("old.jsonl")) return rollout({ primary: { used_percent: 64, window_minutes: 300 } });
-			throw new Error("ENOENT");
-		});
+		statAsyncStub.callsFake(async (file: string) => ({ mtimeMs: Date.now() - parseInt(path.basename(file)) * 60_000 }));
+		readFileAsyncStub.callsFake(async (file: string) => contents[parseInt(path.basename(file))]);
+	}
 
-		const budget = await provider.fetchBudget("eyJ.fake.jwt");
+	test("looks past newer sessions without rate limits, or with a model-specific one only", async () => {
+		const none = JSON.stringify({ type: "session_meta" });
+		const specific = rollout({ limit_id: "codex_other", primary: { used_percent: 1, window_minutes: 300 } });
+		const general = rollout({ limit_id: "codex", primary: { used_percent: 64, window_minutes: 300 } });
 
-		assert.strictEqual(budget.fiveHour?.used, 64);
+		serveSessions(none, specific, general);
+		assert.strictEqual((await provider.fetchBudget("eyJ.fake.jwt")).fiveHour?.used, 64);
+
+		serveSessions(none, specific);
+		assert.strictEqual((await provider.fetchBudget("eyJ.fake.jwt")).fiveHour?.used, 1, "better than nothing");
 	});
 
 	test("gives no reset time for a window that has not started", async () => {

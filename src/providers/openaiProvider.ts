@@ -218,20 +218,25 @@ export class OpenAIProvider {
 		const codexHome = codexHomeDir();
 		const sessionsRoot = path.join(codexHome, "sessions");
 
+		// Newest snapshot of a model-specific limit, used only without a general one.
+		let otherLimit: BudgetInfo | null = null;
+
 		// A session has no snapshot until its first response, so the newest file
 		// alone is not enough: right after starting one, it would hide the usage.
 		for (const { file, mtimeMs } of (await findRolloutFiles(sessionsRoot)).slice(0, MAX_ROLLOUT_FILES)) {
 			try {
 				const raw = await fs.promises.readFile(file, "utf8");
-				const budget = parseCodexRateLimitsFromRollout(raw, new Date(mtimeMs));
+				const snapshot = findRateLimitSnapshot(raw, new Date(mtimeMs));
 
-				if (budget) return budget;
+				if (snapshot?.isGeneral) return snapshot.budget;
+
+				otherLimit ??= snapshot?.budget ?? null;
 			} catch {
 				// Unreadable – try the next one.
 			}
 		}
 
-		return null;
+		return otherLimit;
 	}
 
 	/** Usage per calendar day, or null when the key has no access to the usage API. */
@@ -435,6 +440,14 @@ async function findRolloutFiles(root: string): Promise<Array<{ file: string; mti
 }
 
 export function parseCodexRateLimitsFromRollout(raw: string, fallbackTimestamp?: Date): BudgetInfo | null {
+	return findRateLimitSnapshot(raw, fallbackTimestamp)?.budget ?? null;
+}
+
+/** The newest limits in a session file, preferably the general ones. */
+function findRateLimitSnapshot(
+	raw: string,
+	fallbackTimestamp?: Date,
+): { budget: BudgetInfo; isGeneral: boolean } | null {
 	const lines = raw.split("\n").filter(Boolean);
 
 	// Newest snapshot of a model-specific limit, used only without a general one.
@@ -459,7 +472,7 @@ export function parseCodexRateLimitsFromRollout(raw: string, fallbackTimestamp?:
 			const takenAt = parseEventTimestamp(event.timestamp) ?? fallbackTimestamp;
 			const budget = { ...toBudget(windows, takenAt), ...(takenAt && { fetchedAt: takenAt }) };
 
-			if (!snapshot.limit_id || snapshot.limit_id === "codex") return budget;
+			if (!snapshot.limit_id || snapshot.limit_id === "codex") return { budget, isGeneral: true };
 
 			otherLimit ??= budget;
 		} catch {
@@ -467,7 +480,7 @@ export function parseCodexRateLimitsFromRollout(raw: string, fallbackTimestamp?:
 		}
 	}
 
-	return otherLimit;
+	return otherLimit && { budget: otherLimit, isGeneral: false };
 }
 
 function fromAppServer(window: CodexAppServerWindow | null | undefined): CodexRateLimitWindow | null {
