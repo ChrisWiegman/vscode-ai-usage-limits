@@ -11,12 +11,16 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { BudgetInfo, UsagePeriod } from "./types";
+import { hasNotStarted } from "./usageWindow";
 
 /** How long to wait for the CLI to answer before giving up. */
 export const ANTIGRAVITY_TIMEOUT_MS = 20_000;
 
 /** Bucket ids start with their model group; the other group is "3p-" (Claude and GPT). */
 const GEMINI_BUCKET_PREFIX = "gemini-";
+
+/** The windows that are shown, with their length in minutes. */
+const WINDOW_MINUTES = { "5h": 300, weekly: 10080 };
 
 interface AgyBucket {
 	id?: string;
@@ -126,10 +130,10 @@ export function parseAntigravityUsage(raw: string): BudgetInfo {
 
 			if (gemini.length === 0) continue;
 
-			const period = (window: string): UsagePeriod | null => {
+			const period = (window: keyof typeof WINDOW_MINUTES): UsagePeriod | null => {
 				const bucket = gemini.find((candidate) => candidate.window === window);
 
-				return bucket ? toPeriod(bucket, name, usage.response) : null;
+				return bucket ? toPeriod(bucket, WINDOW_MINUTES[window], name, usage.response) : null;
 			};
 
 			return { fiveHour: period("5h"), oneWeek: period("weekly") };
@@ -139,7 +143,12 @@ export function parseAntigravityUsage(raw: string): BudgetInfo {
 	throw new Error("Could not read usage from Antigravity: unexpected answer");
 }
 
-function toPeriod(bucket: AgyBucket, group: string | undefined, text: string | undefined): UsagePeriod | null {
+function toPeriod(
+	bucket: AgyBucket,
+	windowMinutes: number,
+	group: string | undefined,
+	text: string | undefined,
+): UsagePeriod | null {
 	if (bucket.disabled) return null;
 
 	const remaining = bucket.remaining_fraction ?? remainingFromText(bucket.name, group, text);
@@ -153,8 +162,8 @@ function toPeriod(bucket: AgyBucket, group: string | undefined, text: string | u
 		used,
 		limit: 100,
 		unit: "percent",
-		// A window that has not started can have a reset time of 1970.
-		...(resetsAt.getTime() > 0 && { resetsAt }),
+		// A window that has not started can also have a reset time of 1970.
+		...(resetsAt.getTime() > 0 && !hasNotStarted(used, resetsAt, windowMinutes) && { resetsAt }),
 	};
 }
 

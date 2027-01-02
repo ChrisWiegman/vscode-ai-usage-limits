@@ -70,7 +70,7 @@ Examples of the compact states:
 | Account with a monthly spending limit | `✳ mo: 62%` |
 | Usage available | `✳ 5h: 80% 7d: 14%   ◎ 5h: 3% 7d: 13%` |
 
-Hover over an item for a detailed tooltip with exact figures, reset times when known, and refresh timing.
+Hover over an item for a detailed tooltip with exact figures, reset times when known, and refresh timing. A window that has not started yet has no reset time.
 
 Clicking the status bar item opens the usage/settings page in your browser (for Gemini, Antigravity's settings in VS Code), or the extension's log when there is an error. VS Code may show a trusted-domain warning the first time you open links to `https://claude.ai` or `https://chatgpt.com`. To avoid future prompts, add those domains once through `Trusted Domains: Manage Trusted Domains`.
 
@@ -179,6 +179,7 @@ src/
   claudeTokenRefresher.ts  Renews an expired Claude Code token through the `claude` CLI
   sharedCache.ts        File cache shared by all windows, one file per token hash
   stopProcess.ts        Stops a CLI, giving it time to finish first
+  usageWindow.ts        Recognizes usage windows that have not started yet
   providers/
     antigravityProvider.ts  Shows the Gemini limits unless turned off
     claudeProvider.ts   Reads Claude credentials, then uses API and local fallbacks

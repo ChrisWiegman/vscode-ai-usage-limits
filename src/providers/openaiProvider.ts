@@ -26,6 +26,7 @@ import { CodexAppServerWindow, findCodexCli, readCodexRateLimits } from "../code
 import { RateLimitError, fetchWithRetry, readJsonObject } from "../fetchWithRetry";
 import { DEFAULT_BACKOFF_MS, getRateLimitBackoff, readCache, readLastKnown, tokenKey, writeCache, writeRateLimitBackoff } from "../sharedCache";
 import { BudgetInfo, ProviderStatus, UsagePeriod } from "../types";
+import { hasNotStarted } from "../usageWindow";
 
 const EXTENSION_ID = "openai.chatgpt";
 const API_BASE = "https://api.openai.com";
@@ -205,7 +206,7 @@ export class OpenAIProvider {
 			try {
 				const limits = await readCodexRateLimits(cliPath);
 
-				return toBudget([limits.primary, limits.secondary].map(fromAppServer), new Date());
+				return toBudget([limits.primary, limits.secondary].map(fromAppServer));
 			} catch (err) {
 				failure = err;
 			}
@@ -480,9 +481,14 @@ export function parseCodexRateLimitsFromRollout(raw: string, fallbackTimestamp?:
 }
 
 function fromAppServer(window: CodexAppServerWindow | null | undefined): CodexRateLimitWindow | null {
-	return window
-		? { used_percent: window.usedPercent, window_minutes: window.windowDurationMins, resets_at: window.resetsAt }
-		: null;
+	if (!window) return null;
+
+	const { usedPercent, windowDurationMins, resetsAt } = window;
+	const resetTime = parseResetTimestamp(resetsAt);
+	const notStarted = resetTime && usedPercent !== undefined && typeof windowDurationMins === "number"
+		&& hasNotStarted(usedPercent, resetTime, windowDurationMins);
+
+	return { used_percent: usedPercent, window_minutes: windowDurationMins, resets_at: notStarted ? null : resetsAt };
 }
 
 function toBudget(windows: Array<CodexRateLimitWindow | null | undefined>, takenAt?: Date): BudgetInfo {

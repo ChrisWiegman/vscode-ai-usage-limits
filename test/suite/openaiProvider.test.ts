@@ -203,6 +203,31 @@ suite("OpenAIProvider", () => {
 		assert.strictEqual(budget.fiveHour?.used, 64);
 	});
 
+	test("gives no reset time for a window that has not started", async () => {
+		const resetsIn = (minutes: number) => Math.floor(Date.now() / 1000) + minutes * 60;
+		const limits = sinon.stub(codex, "readCodexRateLimits");
+		const read = (primary: object, secondary: object) => {
+			limits.resolves({
+				primary: { windowDurationMins: 300, ...primary },
+				secondary: { windowDurationMins: 10080, ...secondary },
+			});
+
+			return provider.fetchBudget("eyJ.fake.jwt", "/fake/codex");
+		};
+
+		const unused = await read({ usedPercent: 0, resetsAt: resetsIn(300) }, { usedPercent: 0, resetsAt: resetsIn(2 * 1440) });
+		assert.deepStrictEqual(unused.fiveHour, { used: 0, limit: 100, unit: "percent" });
+		assert.ok(unused.oneWeek?.resetsAt, "0%, but its window is running");
+
+		const used = await read({ usedPercent: 1, resetsAt: resetsIn(300) }, { usedPercent: 0, resetsAt: resetsIn(10080) });
+		assert.ok(used.fiveHour?.resetsAt, "just started");
+		assert.strictEqual(used.oneWeek?.resetsAt, undefined);
+
+		const unknown = await read({ usedPercent: 0 }, { usedPercent: 5, resetsAt: null });
+		assert.strictEqual(unknown.fiveHour?.resetsAt, undefined);
+		assert.strictEqual(unknown.oneWeek?.resetsAt, undefined);
+	});
+
 	test("reports an invalid API key, but not a valid one without usage access", async () => {
 		getExtensionStub.withArgs(EXTENSION_ID).returns(fakeExtension());
 		readFileSyncStub.returns(JSON.stringify({ OPENAI_API_KEY: "sk-openai-test" }));

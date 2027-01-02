@@ -67,6 +67,21 @@ suite("antigravityUsage", () => {
 		});
 	});
 
+	test("gives no reset time for a window that has not started", () => {
+		const resetIn = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+		const read = (fiveHour: object, weekly: object) => parseAntigravityUsage(
+			answer([{ ...FIVE_HOUR, ...fiveHour }, { ...WEEKLY, ...weekly }]),
+		);
+
+		const unused = read({ remaining_fraction: 1, reset_time: resetIn(5) }, { remaining_fraction: 1, reset_time: resetIn(48) });
+		assert.strictEqual(unused.fiveHour?.resetsAt, undefined);
+		assert.ok(unused.oneWeek?.resetsAt, "0%, but its window is running");
+
+		const used = read({ remaining_fraction: 0.99, reset_time: resetIn(5) }, { remaining_fraction: 1, reset_time: resetIn(168) });
+		assert.ok(used.fiveHour?.resetsAt, "just started");
+		assert.strictEqual(used.oneWeek?.resetsAt, undefined);
+	});
+
 	test("tells a used-up limit from an unavailable one when the number is left out", () => {
 		const text = "Gemini Models\tWeekly Limit Remaining\t0%\t\r\nGemini Models\tFive Hour Limit Remaining\tdisabled\t\r\n";
 		const budget = parseAntigravityUsage(answer([WEEKLY, FIVE_HOUR], text));
