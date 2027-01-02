@@ -10,6 +10,7 @@ import { ChildProcess, spawn } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import { stopProcess } from "./stopProcess";
 
 /** How long to wait for the CLI to answer before giving up. */
 export const RATE_LIMITS_TIMEOUT_MS = 15_000;
@@ -87,10 +88,9 @@ export async function readCodexRateLimits(cliPath: string): Promise<CodexAppServ
 		let settled = false;
 		let buffer = "";
 
-		const stop = (signal?: NodeJS.Signals) => {
+		const stop = () => {
 			clearTimeout(timer);
-			child.stdin?.end();
-			child.kill(signal);
+			stopProcess(child);
 		};
 		const succeed = (limits: CodexAppServerLimits) => {
 			if (settled) return;
@@ -99,11 +99,11 @@ export async function readCodexRateLimits(cliPath: string): Promise<CodexAppServ
 			stop();
 			resolve(limits);
 		};
-		const fail = (reason: string, signal?: NodeJS.Signals) => {
+		const fail = (reason: string) => {
 			if (settled) return;
 
 			settled = true;
-			stop(signal);
+			stop();
 			reject(failure(reason));
 		};
 		const send = (message: object) => {
@@ -138,7 +138,7 @@ export async function readCodexRateLimits(cliPath: string): Promise<CodexAppServ
 			return true;
 		};
 
-		const timer = setTimeout(() => fail("it did not answer in time", "SIGKILL"), RATE_LIMITS_TIMEOUT_MS);
+		const timer = setTimeout(() => fail("it did not answer in time"), RATE_LIMITS_TIMEOUT_MS);
 
 		child.on("error", (err) => fail(err.message));
 		child.on("close", () => fail("it stopped unexpectedly"));

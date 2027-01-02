@@ -178,6 +178,7 @@ src/
   claudePricing.ts      Anthropic list prices and cost estimation
   claudeTokenRefresher.ts  Renews an expired Claude Code token through the `claude` CLI
   sharedCache.ts        File cache shared by all windows, one file per token hash
+  stopProcess.ts        Stops a CLI, giving it time to finish first
   providers/
     antigravityProvider.ts  Shows the Gemini limits unless turned off
     claudeProvider.ts   Reads Claude credentials, then uses API and local fallbacks

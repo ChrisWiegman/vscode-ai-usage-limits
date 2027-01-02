@@ -6,6 +6,7 @@ import { stubForSource } from "./stubs";
 import childProcess = require("child_process");
 import fs = require("fs");
 import { findCodexCli, readCodexRateLimits } from "../../src/codexRateLimits";
+import { KILL_DELAY_MS } from "../../src/stopProcess";
 
 type Request = { id?: number; method: string };
 
@@ -15,6 +16,9 @@ function fakeAppServer(reply: (request: Request)=> object | null) {
 		stdin: new PassThrough(),
 		stdout: new PassThrough(),
 		kill: sinon.spy(),
+		pid: 1,
+		exitCode: null,
+		signalCode: null,
 	});
 	const requests: Request[] = [];
 	child.stdin.on("data", (chunk: Buffer) => {
@@ -97,7 +101,7 @@ suite("codexRateLimits", () => {
 		await assert.rejects(readCodexRateLimits("/fake/codex"), /^Error: Could not read usage from Codex: spawn ENOEXEC$/);
 	});
 
-	test("stops after settling, flushes unterminated final output, and sends SIGKILL on timeout", async () => {
+	test("stops after settling, flushes unterminated final output, and gives a hung CLI time to stop before killing it", async () => {
 		const codex = { primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: 1 }, secondary: null };
 		const { child } = fakeAppServer(() => null);
 		spawnStub.returns(child);
@@ -117,10 +121,21 @@ suite("codexRateLimits", () => {
 		try {
 			const hung = fakeAppServer(() => null);
 			spawnStub.returns(hung.child);
-			const timedOut = readCodexRateLimits("/fake/codex");
+			const timedOut = assert.rejects(readCodexRateLimits("/fake/codex"), /did not answer in time/);
 			await clock.tickAsync(15_000);
-			await assert.rejects(timedOut, /did not answer in time/);
-			assert.ok(hung.child.kill.calledOnceWithExactly("SIGKILL"));
+			await timedOut;
+			assert.ok(hung.child.kill.calledOnceWithExactly("SIGTERM"));
+			await clock.tickAsync(KILL_DELAY_MS);
+			assert.ok(hung.child.kill.calledTwice && hung.child.kill.lastCall.calledWithExactly("SIGKILL"));
+
+			const stopping = fakeAppServer(() => null);
+			spawnStub.returns(stopping.child);
+			const stopped = assert.rejects(readCodexRateLimits("/fake/codex"));
+			await clock.tickAsync(15_000);
+			stopping.child.emit("exit", 0);
+			await stopped;
+			assert.strictEqual(clock.countTimers(), 0);
+			assert.ok(stopping.child.kill.calledOnceWithExactly("SIGTERM"));
 		} finally {
 			clock.restore();
 		}
