@@ -1,4 +1,4 @@
-# AI Limits
+# AI Usage Limits
 
 A VS Code extension that shows your **Claude**, **Codex** and **Gemini** usage in the status bar using the logins already managed by their companion tools.
 
@@ -19,7 +19,7 @@ A VS Code extension that shows your **Claude**, **Codex** and **Gemini** usage i
 
 ## Requirements
 
-Install at least one of the companion extensions and sign in:
+VS Code 1.150 or later. Install at least one of the companion extensions and sign in:
 
 | Extension | Marketplace ID | Purpose |
 |-----------|---------------|---------|
@@ -27,7 +27,7 @@ Install at least one of the companion extensions and sign in:
 | ChatGPT | `openai.chatgpt` | Provides OpenAI authentication |
 | Google Antigravity | `google.google-antigravity` | Provides Gemini usage, unless [turned off](#gemini) |
 
-**AI Limits** only shows a status bar item for companion extensions that are installed.
+**AI Usage Limits** only shows a status bar item for companion extensions that are installed.
 If an installed companion extension is not authenticated, the item stays visible and shows `Please log in`.
 If no companion extension is installed, the extension activates silently with no UI impact.
 
@@ -78,22 +78,22 @@ Clicking the status bar item opens the usage/settings page in your browser (for 
 
 1. On startup the extension checks which of `anthropic.claude-code`, `openai.chatgpt` and, unless turned off, `google.google-antigravity` are installed.
 2. For each installed extension it reads credentials from the same on-disk or keychain locations that extension uses:
-   - **Claude Code**: reads the macOS Keychain entry for service `"Claude Code-credentials"` (account = `$USER`), or the separate entry that Claude Code keeps per directory when `$CLAUDE_CONFIG_DIR` is set. Falls back to `~/.claude/.credentials.json` (or `$CLAUDE_CONFIG_DIR/.credentials.json`) on non-macOS systems or if the keychain has no such entry. Without an OAuth token there, it looks for an API key: in the macOS Keychain entry for service `"Claude Code"` (also separate per `$CLAUDE_CONFIG_DIR`), then in the `primaryApiKey` field of `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`). A Keychain that is locked or does not answer within 15 seconds is reported as an error, unless `.credentials.json` has an OAuth token that has not expired. The account ID in `.claude.json` is used to tell accounts apart.
-   - **Codex / ChatGPT**: reads `~/.codex/auth.json` (or `$CODEX_HOME/auth.json`). Credentials that Codex keeps in the system keyring instead are not supported.
+   - **Claude Code**: reads the macOS Keychain entry for service `"Claude Code-credentials"` (account = `$USER`), or the separate entry that Claude Code keeps per directory when `$CLAUDE_CONFIG_DIR` is set. Falls back to `~/.claude/.credentials.json` (or `$CLAUDE_CONFIG_DIR/.credentials.json`) on non-macOS systems or if the keychain has no such entry. Without an OAuth token there, it looks for an API key: in the macOS Keychain entry for service `"Claude Code"` (also separate per `$CLAUDE_CONFIG_DIR`), then in the `primaryApiKey` field of `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`). A Keychain that is locked or does not answer within 15 seconds is reported as an error, unless `.credentials.json` has an OAuth token that has not expired. The account and organization IDs in `.claude.json` are used to tell accounts apart.
+   - **Codex / ChatGPT**: reads `~/.codex/auth.json` (or `$CODEX_HOME/auth.json`). The workspace and user IDs in it are used to tell accounts apart. Credentials that Codex keeps in the system keyring instead are not supported.
    - **Antigravity**: its credentials are never read.
 3. The extension resolves usage data from the most reliable source available:
-   - **Claude API key auth**: Anthropic has no usage API for API keys, so the cost is estimated from the usage that Claude Code records in `~/.claude/projects` (see [Claude API Key Costs](#claude-api-key-costs)). The key itself is never sent anywhere
-   - **Claude OAuth auth**: `GET https://api.anthropic.com/api/oauth/usage` for 5-hour and 7-day utilization percentages and the monthly spend and limit. If the stored OAuth token has expired (its `expiresAt`), it is renewed first by Claude Code itself: the `claude` CLI is started in stream-json mode, asked to `initialize` (which loads and refreshes its stored credentials, without any model request) and stopped once the new token is stored, or after at most 30 seconds. The expired token is never sent; if it cannot be renewed the status shows that the sign-in expired.
+   - **Claude API key auth**: Anthropic has no usage API for API keys, so the cost is estimated from the usage that Claude Code records in `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`) (see [Claude API Key Costs](#claude-api-key-costs)). The key itself is never sent anywhere
+   - **Claude OAuth auth**: `GET https://api.anthropic.com/api/oauth/usage` for 5-hour and 7-day utilization percentages and the monthly spend and limit. If the stored OAuth token has expired (its `expiresAt`), it is renewed first by Claude Code itself: the `claude` CLI is started in stream-json mode, asked to `initialize` (which loads and refreshes its stored credentials, without any model request) and stopped once the new token is stored, or after at most 30 seconds. The expired token is never sent; if it cannot be renewed the status shows that the sign-in expired. A token that Claude rejects before it expires is renewed the same way, but only waited for up to 10 seconds
    - **OpenAI API key auth**: `GET https://api.openai.com/v1/usage?date=YYYY-MM-DD`. A key without access to it shows `No usage yet`; an invalid or revoked one shows an error
    - **Codex ChatGPT OAuth auth**: asks Codex itself: the `codex` CLI (the one bundled with the ChatGPT extension, or else an installed one) is started as an app server, asked for `account/rateLimits/read` (no model request) and stopped. If that fails, the last known usage is shown with the error. Only when there is no `codex` CLI, the extension searches `~/.codex/sessions/` recursively for the most recently modified `.jsonl` file that has a `rate_limits` snapshot of the general limit (or else of a model-specific one) and uses its `300` minute and `10080` minute windows. Windows of other lengths are not shown
    - **Antigravity**: runs its own `agy usage --json` command (no model request). The CLI is the one that the extension downloads to `~/.gemini/bin`, or else an installed one. This needs `agy` 1.5.22 or later
 4. The status bar renders one of five compact states per provider (checked in this order):
    - `Please log in` when the companion extension is installed but no usable credentials are found (for Gemini, when Antigravity reports that nobody is signed in, or has not installed its CLI yet)
-   - `error` when credentials were found but the data fetch failed and there is no recent usage to show instead
+   - `error` when the data fetch failed, or the macOS Keychain could not be read, and there is no recent usage of the same account to show instead
    - `...` while data is being loaded
    - `No usage yet` when both usage windows are currently empty or unavailable and there is no monthly spend to show
    - Usage values when at least one window or a monthly spend is available
-5. Results are cached by token in `~/.claude/.ai-limits-cache/`, which all windows share (for Gemini, in a single entry, so after switching accounts run **AI Limits: Refresh Now**). The file names are hashes; the tokens themselves are not stored. Results are refreshed every 5 minutes, and refreshed again when VS Code reports extension or authentication changes. If a companion extension was not yet registered at startup (VS Code does not guarantee all extensions are visible when `onStartupFinished` fires), a one-time retry runs 10 seconds later so the status bar items appear without requiring a manual refresh.
+5. Results are cached by token in `~/.claude/.ai-limits-cache/`, which all windows share (for Gemini, in a single entry, so after switching accounts run **AI Limits: Refresh Now**). The file names are hashes; the tokens themselves are not stored. Results are refreshed every 5 minutes, and refreshed again when VS Code reports extension or authentication changes. If a companion extension was not yet registered at startup (VS Code does not guarantee all extensions are visible when `onStartupFinished` fires), a one-time retry runs 10 seconds later so the status bar items appear without requiring a manual refresh. After a rate limit, no requests are made until the time that the server gives (at most a day), or else until the next refresh.
 6. Run **AI Limits: Refresh Now** from the Command Palette at any time to clear the cache and trigger an immediate fetch.
 
 ## Known Limitations
@@ -156,7 +156,10 @@ npm install
 # Compile TypeScript
 npm run compile
 
-# Run tests (requires VS Code to be installed)
+# Check the code style
+npm run lint
+
+# Run tests (downloads a separate copy of VS Code the first time)
 npm test
 
 # Watch mode
@@ -187,7 +190,8 @@ src/
 test/
   runTests.ts           Launches the VS Code Extension Development Host test runner
   suite/
-    index.ts            Mocha suite loader
+    index.ts            Mocha suite loader; runs the tests in a temporary home directory
+    stubs.ts            Stubs shared functions for the extension's own code only
     antigravityProvider.test.ts
     antigravityUsage.test.ts
     extension.test.ts
