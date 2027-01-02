@@ -510,6 +510,14 @@ suite("ClaudeProvider", () => {
 	// fetchBudget – failures
 	// -------------------------------------------------------------------------
 
+	test("explains answers that are not usage data", async () => {
+		for (const body of ["<!DOCTYPE html><p>Sign in</p>", "null"]) {
+			fetchStub.resolves(new Response(body));
+			await assert.rejects(provider.fetchBudget("sk-ant-oat01-test"), /^Error: api\.anthropic\.com sent an unexpected answer/);
+		}
+		assert.strictEqual(writeFileSyncStub.callCount, 0);
+	});
+
 	test("asks again at the next poll after a rate limit without Retry-After", async () => {
 		fetchStub.rejects(new RateLimitError(null));
 		await assert.rejects(provider.fetchBudget("sk-ant-oat01-test"));

@@ -1,7 +1,7 @@
 import * as assert from "assert";
 import * as sinon from "sinon";
 import { stubForSource } from "./stubs";
-import { RateLimitError, fetchWithRetry } from "../../src/fetchWithRetry";
+import { RateLimitError, fetchWithRetry, readJsonObject } from "../../src/fetchWithRetry";
 
 const URL_UNDER_TEST = "https://api.example.com/usage";
 
@@ -81,5 +81,19 @@ suite("fetchWithRetry", () => {
 
 		fetchStub.rejects(new TypeError("fetch failed", { cause: { code: "ENOTFOUND" } }));
 		await assert.rejects(fetchWithRetry(URL_UNDER_TEST), /Could not reach api\.example\.com \(ENOTFOUND\)/);
+	});
+
+	test("describes answers without a JSON object, and failures while reading them", async () => {
+		const read = (response: Response) => readJsonObject(response, URL_UNDER_TEST);
+
+		assert.deepStrictEqual(await read(new Response("{\"a\":1}")), { a: 1 });
+
+		for (const body of ["<html></html>", "null", "[]", ""]) {
+			await assert.rejects(read(new Response(body)), /^Error: api\.example\.com sent an unexpected answer/);
+		}
+
+		const timeout = new DOMException("The operation was aborted due to timeout", "TimeoutError");
+		const stalled = new ReadableStream({ start: (controller) => controller.error(timeout) });
+		await assert.rejects(read(new Response(stalled)), /api\.example\.com did not respond within 10s/);
 	});
 });

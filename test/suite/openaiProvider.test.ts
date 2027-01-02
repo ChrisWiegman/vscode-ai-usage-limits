@@ -203,6 +203,19 @@ suite("OpenAIProvider", () => {
 		assert.strictEqual(budget.fiveHour?.used, 64);
 	});
 
+	test("explains answers that are not usage data", async () => {
+		const failWith = async (body: string, status: number, expected: RegExp) => {
+			fetchStub.callsFake(async () => new Response(body, { status }));
+			await assert.rejects(provider.fetchBudget("sk-openai-test"), expected);
+		};
+
+		await failWith("<!DOCTYPE html><p>Sign in</p>", 200, /^Error: api\.openai\.com sent an unexpected answer/);
+		await failWith("null", 200, /sent an unexpected answer/);
+		await failWith("<html>Bad gateway</html>", 502, /^Error: OpenAI API returned HTTP 502$/);
+		await failWith(JSON.stringify({ error: { message: "Overloaded" } }), 500, /HTTP 500: Overloaded$/);
+		assert.strictEqual(writeFileSyncStub.callCount, 0);
+	});
+
 	test("asks again at the next poll after a rate limit without Retry-After", async () => {
 		fetchStub.rejects(new RateLimitError(null));
 		await assert.rejects(provider.fetchBudget("sk-openai-test"));

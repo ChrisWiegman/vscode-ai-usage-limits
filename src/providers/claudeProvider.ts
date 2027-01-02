@@ -28,7 +28,7 @@ import * as vscode from "vscode";
 import { claudeConfigDir } from "../claudePaths";
 import { ClaudeUsage, estimateClaudeCost } from "../claudePricing";
 import { findClaudeCli, otherWindowRenewalDeadline, refreshClaudeToken } from "../claudeTokenRefresher";
-import { RateLimitError, fetchWithRetry } from "../fetchWithRetry";
+import { RateLimitError, fetchWithRetry, readJsonObject } from "../fetchWithRetry";
 import { DEFAULT_BACKOFF_MS, getRateLimitBackoff, readCache, readLastKnown, tokenKey, writeCache, writeRateLimitBackoff } from "../sharedCache";
 import { BudgetInfo, MonthlySpend, ProviderStatus, UsagePeriod } from "../types";
 
@@ -345,7 +345,7 @@ export class ClaudeProvider {
 			throw new Error(`Anthropic API returned HTTP ${response.status}${detail}`);
 		}
 
-		const data = (await response.json()) as ClaudeOAuthUsageResponse;
+		const data = await readJsonObject<ClaudeOAuthUsageResponse>(response, url);
 		const fiveHour = extractOAuthUsagePeriod(data.five_hour);
 		const oneWeek = extractOAuthUsagePeriod(data.seven_day);
 

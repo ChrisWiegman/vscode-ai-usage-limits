@@ -23,7 +23,7 @@ import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
 import { CodexAppServerWindow, findCodexCli, readCodexRateLimits } from "../codexRateLimits";
-import { RateLimitError, fetchWithRetry } from "../fetchWithRetry";
+import { RateLimitError, fetchWithRetry, readJsonObject } from "../fetchWithRetry";
 import { DEFAULT_BACKOFF_MS, getRateLimitBackoff, readCache, readLastKnown, tokenKey, writeCache, writeRateLimitBackoff } from "../sharedCache";
 import { BudgetInfo, ProviderStatus, UsagePeriod } from "../types";
 
@@ -263,12 +263,10 @@ export class OpenAIProvider {
 							return [dateStr, null];
 						}
 
-						const detail = (await response.text()).slice(0, MAX_ERROR_DETAIL);
-
-						throw new Error(`OpenAI API ${response.status}: ${detail}`);
+						throw new Error(`OpenAI API returned HTTP ${response.status}${await readErrorDetail(response)}`);
 					}
 
-					return [dateStr, (await response.json()) as OpenAIUsageResponse];
+					return [dateStr, await readJsonObject<OpenAIUsageResponse>(response, url)];
 				}),
 			);
 
@@ -294,6 +292,22 @@ function notAvailable(): ProviderStatus {
 /** Codex's own directory: `$CODEX_HOME`, or `~/.codex`. Like Codex, takes an empty value as unset. */
 function codexHomeDir(): string {
 	return process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
+}
+
+/** What OpenAI says about an error, or "" when that is not meant for people. */
+async function readErrorDetail(response: Response): Promise<string> {
+	const message = (await readError(response))?.message;
+
+	return typeof message === "string" && message ? `: ${message.slice(0, MAX_ERROR_DETAIL)}` : "";
+}
+
+async function readError(response: Response): Promise<{ code?: unknown; message?: unknown } | undefined> {
+	try {
+		return ((await response.json()) as { error?: { code?: unknown; message?: unknown } } | null)?.error;
+	} catch {
+		// Not JSON, or not received in time.
+		return undefined;
+	}
 }
 
 function zeroPercentBudget(): BudgetInfo {
@@ -370,8 +384,8 @@ export function extractOpenAICost(
 	let dayCost = 0;
 
 	for (const entry of data.data) {
-		const inputCost = ((entry.n_context_tokens_total ?? 0) / 1000) * COST_PER_1K_INPUT;
-		const outputCost = ((entry.n_generated_tokens_total ?? 0) / 1000) * COST_PER_1K_OUTPUT;
+		const inputCost = ((entry?.n_context_tokens_total ?? 0) / 1000) * COST_PER_1K_INPUT;
+		const outputCost = ((entry?.n_generated_tokens_total ?? 0) / 1000) * COST_PER_1K_OUTPUT;
 
 		dayCost += inputCost + outputCost;
 	}
