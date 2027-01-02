@@ -203,6 +203,22 @@ suite("OpenAIProvider", () => {
 		assert.strictEqual(budget.fiveHour?.used, 64);
 	});
 
+	test("reports an invalid API key, but not a valid one without usage access", async () => {
+		getExtensionStub.withArgs(EXTENSION_ID).returns(fakeExtension());
+		readFileSyncStub.returns(JSON.stringify({ OPENAI_API_KEY: "sk-openai-test" }));
+		const answer = (error: object) => fetchStub.callsFake(async () => fakeResponse({ error }, 401));
+
+		answer({ code: "invalid_api_key", message: "Incorrect API key provided: sk-o***test." });
+		const rejected = await provider.getStatus();
+		assert.match(rejected.error!, /^OpenAI rejected the API key/);
+		assert.strictEqual(writeFileSyncStub.callCount, 0, "a failure is not cached");
+
+		answer({ code: null, message: "You have insufficient permissions for this operation." });
+		const noAccess = await provider.getStatus();
+		assert.strictEqual(noAccess.error, null);
+		assert.strictEqual(noAccess.budget?.oneWeek, null);
+	});
+
 	test("explains answers that are not usage data", async () => {
 		const failWith = async (body: string, status: number, expected: RegExp) => {
 			fetchStub.callsFake(async () => new Response(body, { status }));

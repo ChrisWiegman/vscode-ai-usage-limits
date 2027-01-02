@@ -33,6 +33,9 @@ const API_BASE = "https://api.openai.com";
 /** How much of an error response to show. */
 const MAX_ERROR_DETAIL = 300;
 
+/** Shown when OpenAI says that the stored API key is not valid. */
+const REJECTED_KEY_MESSAGE = "OpenAI rejected the API key. It may have been revoked: sign in to Codex again with a valid key.";
+
 /** Approximate cost per 1 000 tokens (GPT-4o list pricing). */
 const COST_PER_1K_INPUT = 0.005;
 const COST_PER_1K_OUTPUT = 0.015;
@@ -255,7 +258,11 @@ export class OpenAIProvider {
 					const response = await fetchWithRetry(url, { headers: buildHeaders(token) });
 
 					if (!response.ok) {
-						// 401/403/404 means the key lacks usage API access – treat as
+						if (response.status === 401 && await isInvalidKeyAnswer(response)) {
+							throw new Error(REJECTED_KEY_MESSAGE);
+						}
+
+						// 401/403/404 otherwise means the key lacks usage API access – treat as
 						// unavailable rather than an error.
 						if ([401, 403, 404].includes(response.status)) {
 							await response.body?.cancel().catch(() => undefined);
@@ -299,6 +306,11 @@ async function readErrorDetail(response: Response): Promise<string> {
 	const message = (await readError(response))?.message;
 
 	return typeof message === "string" && message ? `: ${message.slice(0, MAX_ERROR_DETAIL)}` : "";
+}
+
+/** As opposed to a valid key without access to the usage API, which is a 401 as well. */
+async function isInvalidKeyAnswer(response: Response): Promise<boolean> {
+	return (await readError(response))?.code === "invalid_api_key";
 }
 
 async function readError(response: Response): Promise<{ code?: unknown; message?: unknown } | undefined> {
