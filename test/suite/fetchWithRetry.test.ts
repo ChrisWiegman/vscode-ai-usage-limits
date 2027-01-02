@@ -57,18 +57,18 @@ suite("fetchWithRetry", () => {
 			fetchStub.onCall(2).resolves(new Response(null, { status: 429, headers: { "Retry-After": "Infinity" } }));
 			fetchStub.onCall(3).resolves(new Response(null, { status: 429, headers: { "Retry-After": "Infinity" } }));
 
-			const pending = fetchWithRetry(URL_UNDER_TEST);
-			// Exhaust exponential backoff (1s + 2s + 4s); neither header should retry immediately or yield Invalid Date.
-			await clock.tickAsync(500);
-			assert.strictEqual(fetchStub.callCount, 1, "whitespace-only header should not retry immediately");
-			await clock.tickAsync(10_000);
-
-			await assert.rejects(pending, (err: unknown) => {
+			const pending = assert.rejects(fetchWithRetry(URL_UNDER_TEST), (err: unknown) => {
 				assert.ok(err instanceof RateLimitError);
 				assert.strictEqual(err.retryAfter, null);
 				assert.ok(!err.message.includes("Invalid Date"), err.message);
 				return true;
 			});
+			// Exhaust exponential backoff (1s + 2s + 4s); neither header should retry immediately or yield Invalid Date.
+			await clock.tickAsync(500);
+			assert.strictEqual(fetchStub.callCount, 1, "whitespace-only header should not retry immediately");
+			await clock.tickAsync(10_000);
+
+			await pending;
 			assert.strictEqual(fetchStub.callCount, 4);
 		} finally {
 			clock.restore();
@@ -81,6 +81,18 @@ suite("fetchWithRetry", () => {
 
 		fetchStub.rejects(new TypeError("fetch failed", { cause: { code: "ENOTFOUND" } }));
 		await assert.rejects(fetchWithRetry(URL_UNDER_TEST), /Could not reach api\.example\.com \(ENOTFOUND\)/);
+	});
+
+	test("does not wait for longer than a day, whatever the server asks for", async () => {
+		for (const [header, hours] of [["7200", 2], ["99999999999999", 24], ["Fri, 31 Dec 9999 23:59:59 GMT", 24]] as const) {
+			fetchStub.resolves(new Response(null, { status: 429, headers: { "Retry-After": header } }));
+
+			await assert.rejects(fetchWithRetry(URL_UNDER_TEST), (err: unknown) => {
+				assert.ok(err instanceof RateLimitError);
+				assert.ok(Math.abs(err.retryAfter!.getTime() - Date.now() - hours * 3_600_000) < 2_000, header);
+				return true;
+			});
+		}
 	});
 
 	test("describes answers without a JSON object, and failures while reading them", async () => {

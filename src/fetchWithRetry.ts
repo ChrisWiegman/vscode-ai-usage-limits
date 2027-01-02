@@ -14,6 +14,10 @@ const BASE_DELAY_MS = 1_000;
 const FETCH_TIMEOUT_MS = 10_000;
 const MAX_RETRY_DELAY_MS = 5_000;
 
+/** The longest `Retry-After` to respect. Without a limit, a nonsensical one would
+ *  stop all requests for good, or not even fit in a date. */
+const MAX_RETRY_AFTER_MS = 24 * 60 * 60 * 1000;
+
 /** Thrown when the API returns 429 and all retry attempts are exhausted. */
 export class RateLimitError extends Error {
 	readonly retryAfter: Date | null;
@@ -118,14 +122,14 @@ function parseRetryAfter(header: string | null): number | null {
 	const seconds = Number(trimmed);
 
 	if (Number.isFinite(seconds) && seconds >= 0) {
-		return seconds * 1_000;
+		return Math.min(seconds * 1_000, MAX_RETRY_AFTER_MS);
 	}
 
 	// HTTP-date format
 	const date = new Date(trimmed);
 
 	if (!Number.isNaN(date.getTime())) {
-		return Math.max(0, date.getTime() - Date.now());
+		return Math.min(Math.max(0, date.getTime() - Date.now()), MAX_RETRY_AFTER_MS);
 	}
 
 	return null;

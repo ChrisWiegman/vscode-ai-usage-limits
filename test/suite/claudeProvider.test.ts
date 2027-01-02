@@ -506,6 +506,12 @@ suite("ClaudeProvider", () => {
 		assert.strictEqual(refreshStub.callCount, 0);
 	});
 
+	test("stores a backoff for a nonsensical Retry-After", async () => {
+		fetchStub.resolves(new Response(null, { status: 429, headers: { "Retry-After": "99999999999999" } }));
+		await assert.rejects(provider.fetchBudget("sk-ant-oat01-test"), RateLimitError);
+		assert.ok(JSON.parse(writeFileSyncStub.firstCall.args[1] as string).backoffUntil);
+	});
+
 	// -------------------------------------------------------------------------
 	// fetchBudget – failures
 	// -------------------------------------------------------------------------

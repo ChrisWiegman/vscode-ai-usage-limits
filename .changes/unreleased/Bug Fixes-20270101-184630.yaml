@@ -1,0 +1,3 @@
+kind: Bug Fixes
+body: "Wait for at most a day after a rate limit, also when the server asks for a nonsensical time"
+time: 2027-01-01T18:46:30.000000-06:00
