@@ -1,0 +1,3 @@
+kind: Bug Fixes
+body: "Show a clear error, and the last known usage, instead of \"Please log in\" when the macOS Keychain is locked or slow to answer, and allow more time to answer its prompt"
+time: 2027-01-01T18:44:00.000000-06:00

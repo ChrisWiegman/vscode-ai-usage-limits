@@ -44,6 +44,15 @@ const OAUTH_BETA = "oauth-2025-04-20";
 /** The macOS Keychain service name used by claude-code. */
 const KEYCHAIN_SERVICE = "Claude Code-credentials";
 
+/** How `security` exits when there is no such entry. */
+const KEYCHAIN_NOT_FOUND = 44;
+
+/** Long enough to answer when macOS asks for permission or for the password. */
+const KEYCHAIN_TIMEOUT_MS = 15_000;
+
+/** The same while waiting for a renewal, right after the Keychain did answer. */
+const KEYCHAIN_POLL_TIMEOUT_MS = 5_000;
+
 /** Shape of the JSON blob stored in the Keychain / credentials file. */
 interface ClaudeCredentials {
 	claudeAiOauth?: { accessToken?: string; expiresAt?: number };
@@ -71,12 +80,20 @@ class RejectedTokenError extends Error {
 	}
 }
 
+/** The Keychain did not answer, or did not give access. */
+class KeychainError extends Error {
+	constructor(reason: string) {
+		super(`Could not read the Claude sign-in from the macOS Keychain: ${reason}. Unlock the Keychain and allow access if macOS asks for it.`);
+		this.name = "KeychainError";
+	}
+}
+
 /** A token this close to expiry is treated as expired. */
 const EXPIRY_MARGIN_MS = 60_000;
 
 /** When a renewal has to be over, counted from the start, to leave time for a last
- *  look in the store and for the usage request. */
-const RENEWAL_DEADLINE_MS = PROVIDER_TIMEOUT_MS - MAX_FETCH_DURATION_MS - 10_000;
+ *  look in the store and for the usage request (and 5s to spare). */
+const RENEWAL_DEADLINE_MS = PROVIDER_TIMEOUT_MS - MAX_FETCH_DURATION_MS - KEYCHAIN_POLL_TIMEOUT_MS - 5_000;
 
 /** How long to wait for a new token when the rejected one has not expired yet. */
 const REJECTED_RENEWAL_TIMEOUT_MS = 10_000;
@@ -129,9 +146,17 @@ export class ClaudeProvider {
 			return notAvailable();
 		}
 
-		return this.readStatus(extension.extensionPath);
+		try {
+			return await this.readStatus(extension.extensionPath);
+		} catch (err) {
+			if (!(err instanceof KeychainError)) throw err;
+
+			// Not known to be signed out.
+			return { available: true, authenticated: true, budget: null, error: err.message };
+		}
 	}
 
+	/** Throws a {@link KeychainError} when there may be a sign-in that cannot be read. */
 	private async readStatus(extensionPath: string): Promise<ProviderStatus> {
 		const renewBy = Date.now() + RENEWAL_DEADLINE_MS;
 		const stored = await this.resolveCredential();
@@ -198,11 +223,19 @@ export class ClaudeProvider {
 		deadline: number,
 	): Promise<StoredCredential | undefined> {
 		let current: StoredCredential | undefined = stale;
+		let failure: unknown;
 
 		const isRenewed = async (): Promise<boolean> => {
 			const previous = current;
 
-			current = await this.resolveCredential();
+			try {
+				current = await this.resolveCredential(KEYCHAIN_POLL_TIMEOUT_MS);
+				failure = undefined;
+			} catch (err) {
+				failure = err;
+
+				return false;
+			}
 
 			if (current && isOAuthToken(current.token)) {
 				return !isExpired(current) && (current.token !== stale.token || isExpired(stale));
@@ -220,61 +253,39 @@ export class ClaudeProvider {
 			}
 		}
 
+		if (failure !== undefined) throw failure;
+
 		return current;
 	}
 
 	/**
    * Reads the stored token from the macOS Keychain or the credential file.
    * Returns undefined if no credential is found.
-   *
-   * Uses async execFile (not execFileSync) so the VS Code extension host event loop
-   * is never blocked — a blocked loop prevents all timers from firing.
    */
 	async resolveToken(): Promise<string | undefined> {
 		return (await this.resolveCredential())?.token;
 	}
 
-	/** Like {@link resolveToken}, with the token's expiry when the store has it. */
-	async resolveCredential(): Promise<StoredCredential | undefined> {
-		// 1. macOS Keychain (async to keep the event loop free)
-		if (process.platform === "darwin") {
-			try {
-				const account = process.env.USER ?? os.userInfo().username;
-				const raw = await new Promise<string>((resolve, reject) => {
-					const child = execFile(
-						"security",
-						["find-generic-password", "-a", account, "-w", "-s", claudeKeychainService()],
-						{ encoding: "utf8", timeout: 2_000, killSignal: "SIGKILL" },
-						(error, stdout) => {
-							if (error) reject(error);
-							else resolve(stdout.trim());
-						},
-					);
-
-					child.unref();
-				});
-
-				const credential = extractCredential(raw);
-
-				if (credential) return credential;
-			} catch {
-				// Keychain entry not found or access denied – fall through.
-			}
-		}
-
-		// 2. File-based fallback
-		const credFile = path.join(claudeConfigDir(), ".credentials.json");
+	/**
+	 * Like {@link resolveToken}, with the token's expiry when the store has it.
+	 * Throws a {@link KeychainError} when the Keychain cannot be read, unless the
+	 * credentials file has a token that still works. Anything else in the files
+	 * may be left over from before the sign-in that is in the Keychain.
+	 */
+	async resolveCredential(keychainTimeoutMs = KEYCHAIN_TIMEOUT_MS): Promise<StoredCredential | undefined> {
+		let raw: string | undefined;
 
 		try {
-			const raw = fs.readFileSync(credFile, "utf8");
-			const credential = extractCredential(raw);
+			raw = await readKeychain(claudeKeychainService(), keychainTimeoutMs);
+		} catch (err) {
+			const fallback = readCredentialsFile();
 
-			if (credential) return credential;
-		} catch {
-			// File absent or unreadable – fall through.
+			if (fallback && isOAuthToken(fallback.token) && !isExpired(fallback)) return fallback;
+
+			throw err;
 		}
 
-		return undefined;
+		return extractCredential(raw ?? "") ?? readCredentialsFile();
 	}
 
 	async fetchBudget(accessToken: string): Promise<BudgetInfo> {
@@ -424,6 +435,41 @@ function signedOut(): ProviderStatus {
 /** True for a subscription's token. Anything else is an API key, which is never sent anywhere. */
 function isOAuthToken(token: string): boolean {
 	return token.startsWith("sk-ant-oat");
+}
+
+/**
+ * Reads a macOS Keychain entry; undefined when there is none, as on other systems. Throws a
+ * {@link KeychainError} when that is not known.
+ *
+ * Uses async execFile (not execFileSync) so the VS Code extension host event loop
+ * is never blocked — a blocked loop prevents all timers from firing.
+ */
+async function readKeychain(service: string, timeout: number): Promise<string | undefined> {
+	if (process.platform !== "darwin") return undefined;
+
+	return new Promise((resolve, reject) => {
+		const child = execFile(
+			"security",
+			["find-generic-password", "-a", process.env.USER ?? os.userInfo().username, "-w", "-s", service],
+			{ encoding: "utf8", timeout, killSignal: "SIGKILL" },
+			(error, stdout) => {
+				if (!error) resolve(stdout.trim());
+				else if (error.code === KEYCHAIN_NOT_FOUND) resolve(undefined);
+				else reject(new KeychainError(error.killed ? "it did not answer in time" : `error ${error.code ?? "unknown"}`));
+			},
+		);
+
+		child.unref();
+	});
+}
+
+function readCredentialsFile(): StoredCredential | undefined {
+	try {
+		return extractCredential(fs.readFileSync(path.join(claudeConfigDir(), ".credentials.json"), "utf8"));
+	} catch {
+		// File absent or unreadable.
+		return undefined;
+	}
 }
 
 /**

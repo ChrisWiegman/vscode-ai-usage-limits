@@ -34,16 +34,21 @@ suite("ClaudeProvider", () => {
 	let writeFileSyncStub: sinon.SinonStub;
 	let refreshStub: sinon.SinonStub;
 	let findCliStub: sinon.SinonStub;
+	/** Keychain entries by service; an Error is how `security` fails. Others do not exist. */
+	let keychain: Record<string, string | Error>;
 
 	setup(() => {
 		provider = new ClaudeProvider();
 		getExtensionStub = sinon.stub(vscode.extensions, "getExtension");
-		// Stub execFile so the keychain lookup immediately fails (non-blocking async),
-		// which causes resolveToken() to fall through to the file credential.
+		sinon.stub(process, "platform").value("darwin");
+		keychain = {};
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
 		(stubForSource(childProcess, "execFile") as any).callsFake(
-			(_cmd: string, _args: string[], _opts: unknown, cb: (err: Error | null, stdout: string)=> void) => {
-				if (typeof cb === "function") cb(new Error("keychain unavailable"), "");
+			(_cmd: string, args: string[], _opts: unknown, cb: (err: Error | null, stdout: string)=> void) => {
+				const entry = keychain[args[args.indexOf("-s") + 1]] ?? securityFailure(44);
+
+				if (typeof entry === "string") cb(null, `${entry}\n`);
+				else cb(entry, "");
 				return { unref: () => {}, kill: () => {} };
 			},
 		);
@@ -98,7 +103,7 @@ suite("ClaudeProvider", () => {
 		assert.strictEqual(status.authenticated, true);
 	});
 
-	test("falls back to credential file when keychain throws", async () => {
+	test("falls back to credential file when the keychain has no entry", async () => {
 		getExtensionStub.withArgs(EXTENSION_ID).returns(fakeExtension());
 		readFileSyncStub.returns(JSON.stringify({ claudeAiOauth: { accessToken: "sk-ant-oat01-file" } }));
 		fetchStub.resolves(fakeResponse({ five_hour: { utilization: 20 }, seven_day: { utilization: 10 } }));
@@ -517,6 +522,9 @@ suite("ClaudeProvider", () => {
 			looks.push(await isRenewed());
 			creds = {};
 			looks.push(await isRenewed(), await isRenewed());
+			keychain["Claude Code-credentials"] = securityFailure(36);
+			looks.push(await isRenewed());
+			keychain = {};
 			creds = { claudeAiOauth: { accessToken: "sk-ant-oat01-new", expiresAt: Date.now() + 3_600_000 } };
 			looks.push(await isRenewed());
 			return true;
@@ -525,7 +533,7 @@ suite("ClaudeProvider", () => {
 
 		const status = await provider.getStatus();
 
-		assert.deepStrictEqual(looks, [false, false, true, true]);
+		assert.deepStrictEqual(looks, [false, false, true, false, true]);
 		assert.strictEqual(status.budget?.fiveHour?.used, 12);
 	});
 
@@ -557,6 +565,80 @@ suite("ClaudeProvider", () => {
 			clock.restore();
 		}
 	});
+
+	// -------------------------------------------------------------------------
+	// resolveCredential – Keychain failures
+	// -------------------------------------------------------------------------
+
+	test("does not take an unreadable Keychain for signed out", async () => {
+		getExtensionStub.withArgs(EXTENSION_ID).returns(fakeExtension());
+		readFileSyncStub.throws(new Error("ENOENT"));
+
+		keychain["Claude Code-credentials"] = Object.assign(new Error("Command failed: security -a name"), { killed: true });
+		const slow = await provider.getStatus();
+		assert.strictEqual(slow.authenticated, true);
+		assert.match(slow.error!, /Keychain: it did not answer in time/);
+
+		keychain["Claude Code-credentials"] = securityFailure(36);
+		const locked = await provider.getStatus();
+		assert.match(locked.error!, /Keychain: error 36/);
+
+		readFileSyncStub.resetBehavior();
+		serveCredentials(() => ({ claudeAiOauth: { accessToken: "sk-ant-oat01-file" } }));
+		fetchStub.resolves(fakeResponse({ five_hour: { utilization: 3 } }));
+		assert.strictEqual((await provider.getStatus()).budget?.fiveHour?.used, 3, "a token that still works");
+	});
+
+	/** What the files can still hold from before the sign-in that is in the Keychain. */
+	const leftovers: Array<[string, string, unknown]> = [
+		["expired token", ".credentials.json", { claudeAiOauth: { accessToken: "sk-ant-oat01-left", expiresAt: 1 } }],
+		["API key as credentials", ".credentials.json", { apiKey: "sk-ant-api03-left" }],
+	];
+
+	for (const [name, file, contents] of leftovers) {
+		const serveLeftover = () => readFileSyncStub.callsFake((requested: string) => {
+			if (path.basename(requested) === file) return JSON.stringify(contents);
+			throw new Error("ENOENT");
+		});
+
+		test(`reports an unreadable Keychain rather than using a leftover ${name}`, async () => {
+			getExtensionStub.withArgs(EXTENSION_ID).returns(fakeExtension());
+			serveLeftover();
+			keychain["Claude Code-credentials"] = securityFailure(36);
+
+			const status = await provider.getStatus();
+
+			assert.match(status.error!, /Keychain: error 36/);
+			assert.strictEqual(status.budget, null);
+			assert.strictEqual(refreshStub.callCount, 0, "nothing to renew");
+		});
+
+		test(`does not take a leftover ${name} for the end of a renewal while the Keychain is unreadable`, async () => {
+			getExtensionStub.withArgs(EXTENSION_ID).returns(fakeExtension());
+			serveLeftover();
+			const oauth = (accessToken: string, expiresAt: number) => JSON.stringify({ claudeAiOauth: { accessToken, expiresAt } });
+			keychain["Claude Code-credentials"] = oauth("sk-ant-oat01-old", 1);
+			const looks: boolean[] = [];
+			refreshStub.callsFake(async (_cli: string, isRenewed: ()=> Promise<boolean>) => {
+				keychain["Claude Code-credentials"] = securityFailure(36);
+				looks.push(await isRenewed(), await isRenewed(), await isRenewed());
+				keychain["Claude Code-credentials"] = oauth("sk-ant-oat01-new", Date.now() + 3_600_000);
+				looks.push(await isRenewed());
+				return true;
+			});
+			fetchStub.callsFake(async () => fakeResponse({ five_hour: { utilization: 12 } }));
+
+			assert.strictEqual((await provider.getStatus()).budget?.fiveHour?.used, 12);
+			assert.deepStrictEqual(looks, [false, false, false, true]);
+
+			keychain["Claude Code-credentials"] = oauth("sk-ant-oat01-old", 1);
+			refreshStub.callsFake(async (_cli: string, isRenewed: ()=> Promise<boolean>) => {
+				keychain["Claude Code-credentials"] = securityFailure(36);
+				return isRenewed();
+			});
+			assert.match((await provider.getStatus()).error!, /Keychain: error 36/, "still unreadable in the end");
+		});
+	}
 
 	test("stores a backoff for a nonsensical Retry-After", async () => {
 		fetchStub.resolves(new Response(null, { status: 429, headers: { "Retry-After": "99999999999999" } }));
@@ -820,6 +902,11 @@ suite("estimateClaudeUsageFromJsonl", () => {
 
 function fakeExtension(): Partial<vscode.Extension<unknown>> {
 	return { exports: {} };
+}
+
+/** How execFile reports that `security` exited with `code`. */
+function securityFailure(code: number): Error {
+	return Object.assign(new Error("Command failed: security"), { code });
 }
 
 function fakeResponse(body: unknown, status = 200): Response {
