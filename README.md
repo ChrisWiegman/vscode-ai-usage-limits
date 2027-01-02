@@ -78,11 +78,11 @@ Clicking the status bar item opens the usage/settings page in your browser (for 
 
 1. On startup the extension checks which of `anthropic.claude-code`, `openai.chatgpt` and, unless turned off, `google.google-antigravity` are installed.
 2. For each installed extension it reads credentials from the same on-disk or keychain locations that extension uses:
-   - **Claude Code**: reads the macOS Keychain entry for service `"Claude Code-credentials"` (account = `$USER`), or the separate entry that Claude Code keeps per directory when `$CLAUDE_CONFIG_DIR` is set. Falls back to `~/.claude/.credentials.json` (or `$CLAUDE_CONFIG_DIR/.credentials.json`) on non-macOS systems or if the keychain has no such entry. A Keychain that is locked or does not answer within 15 seconds is reported as an error, unless `.credentials.json` has an OAuth token that has not expired.
+   - **Claude Code**: reads the macOS Keychain entry for service `"Claude Code-credentials"` (account = `$USER`), or the separate entry that Claude Code keeps per directory when `$CLAUDE_CONFIG_DIR` is set. Falls back to `~/.claude/.credentials.json` (or `$CLAUDE_CONFIG_DIR/.credentials.json`) on non-macOS systems or if the keychain has no such entry. Without an OAuth token there, it looks for an API key: in the macOS Keychain entry for service `"Claude Code"` (also separate per `$CLAUDE_CONFIG_DIR`), then in the `primaryApiKey` field of `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`). A Keychain that is locked or does not answer within 15 seconds is reported as an error, unless `.credentials.json` has an OAuth token that has not expired.
    - **Codex / ChatGPT**: reads `~/.codex/auth.json` (or `$CODEX_HOME/auth.json`). Credentials that Codex keeps in the system keyring instead are not supported.
    - **Antigravity**: its credentials are never read.
 3. The extension resolves usage data from the most reliable source available:
-   - **Claude API key auth**: Anthropic has no usage API for API keys, so the cost is estimated from the usage that Claude Code records in `~/.claude/projects` (see [Claude API Key Costs](#claude-api-key-costs))
+   - **Claude API key auth**: Anthropic has no usage API for API keys, so the cost is estimated from the usage that Claude Code records in `~/.claude/projects` (see [Claude API Key Costs](#claude-api-key-costs)). The key itself is never sent anywhere
    - **Claude OAuth auth**: `GET https://api.anthropic.com/api/oauth/usage` for 5-hour and 7-day utilization percentages and the monthly spend and limit. If the stored OAuth token has expired (its `expiresAt`), it is renewed first by Claude Code itself: the `claude` CLI is started in stream-json mode, asked to `initialize` (which loads and refreshes its stored credentials, without any model request) and stopped once the new token is stored, or after at most 30 seconds. The expired token is never sent; if it cannot be renewed the status shows that the sign-in expired.
    - **OpenAI API key auth**: `GET https://api.openai.com/v1/usage?date=YYYY-MM-DD`. A key without access to it shows `No usage yet`; an invalid or revoked one shows an error
    - **Codex ChatGPT OAuth auth**: asks Codex itself: the `codex` CLI (the one bundled with the ChatGPT extension, or else an installed one) is started as an app server, asked for `account/rateLimits/read` (no model request) and stopped. If that fails, the last known usage is shown with the error. Only when there is no `codex` CLI, the extension searches `~/.codex/sessions/` recursively for the most recently modified `.jsonl` file that has a `rate_limits` snapshot of the general limit (or else of a model-specific one) and uses its `300` minute and `10080` minute windows. Windows of other lengths are not shown
@@ -172,7 +172,7 @@ src/
   statusBarManager.ts   Creates and updates the status bar item
   lastKnown.ts          Decides what to keep showing when a refresh fails
   fetchWithRetry.ts     Fetch wrapper with retry/back-off logic
-  claudePaths.ts        Locates Claude Code's configuration directory
+  claudePaths.ts        Locates Claude Code's configuration directory and file
   antigravityUsage.ts   Reads the current Gemini limits through the `agy` CLI
   codexRateLimits.ts    Reads the current limits through the `codex` CLI
   claudePricing.ts      Anthropic list prices and cost estimation

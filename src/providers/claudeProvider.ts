@@ -3,12 +3,19 @@
  * from the storage locations used by the `anthropic.claude-code` extension.
  *
  * The claude-code extension does NOT register a VS Code authentication
- * provider.  It stores credentials in two places (tried in order):
+ * provider.  It stores credentials in these places (tried in order):
  *  1. macOS Keychain – service "Claude Code-credentials", account = $USER
  *     The value is a JSON blob with a `claudeAiOauth.accessToken` field
- *     (OAuth token) or an `apiKey` field (direct Anthropic API key).
+ *     (OAuth token) or, once, an `apiKey` field (direct Anthropic API key).
  *  2. File fallback  – ~/.claude/.credentials.json (same JSON structure), or
  *     the same file in $CLAUDE_CONFIG_DIR.
+ *  3. macOS Keychain – service "Claude Code", account = $USER
+ *     The value is an Anthropic API key and nothing else.
+ *  4. File fallback  – the `primaryApiKey` field in ~/.claude.json, or in
+ *     $CLAUDE_CONFIG_DIR/.claude.json.
+ *
+ * With $CLAUDE_CONFIG_DIR set, both services have a suffix (see
+ * claudeKeychainService).
  *
  * An OAuth token is then used as a Bearer token to call Anthropic's usage API.
  * For an API key there is no such API: its costs are estimated from the usage
@@ -25,7 +32,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
-import { claudeConfigDir } from "../claudePaths";
+import { claudeConfigDir, claudeConfigFile } from "../claudePaths";
 import { ClaudeUsage, estimateClaudeCost } from "../claudePricing";
 import {
 	RENEWAL_CHECK_INTERVAL_MS,
@@ -44,6 +51,9 @@ const OAUTH_BETA = "oauth-2025-04-20";
 /** The macOS Keychain service name used by claude-code. */
 const KEYCHAIN_SERVICE = "Claude Code-credentials";
 
+/** The one for the API key of an account without an OAuth token. */
+const API_KEY_KEYCHAIN_SERVICE = "Claude Code";
+
 /** How `security` exits when there is no such entry. */
 const KEYCHAIN_NOT_FOUND = 44;
 
@@ -57,6 +67,11 @@ const KEYCHAIN_POLL_TIMEOUT_MS = 5_000;
 interface ClaudeCredentials {
 	claudeAiOauth?: { accessToken?: string; expiresAt?: number };
 	apiKey?: string;
+}
+
+/** What is of use here in Claude Code's global configuration file. */
+interface ClaudeConfig {
+	primaryApiKey?: unknown;
 }
 
 /** A stored token, with when it expires (epoch ms) when the store says so. */
@@ -285,7 +300,10 @@ export class ClaudeProvider {
 			throw err;
 		}
 
-		return extractCredential(raw ?? "") ?? readCredentialsFile();
+		return extractCredential(raw ?? "")
+			?? readCredentialsFile()
+			?? extractApiKey(await readKeychain(claudeKeychainService(API_KEY_KEYCHAIN_SERVICE), keychainTimeoutMs))
+			?? extractApiKey(readClaudeConfig().primaryApiKey);
 	}
 
 	async fetchBudget(accessToken: string): Promise<BudgetInfo> {
@@ -472,18 +490,34 @@ function readCredentialsFile(): StoredCredential | undefined {
 	}
 }
 
+function readClaudeConfig(): ClaudeConfig {
+	try {
+		return (JSON.parse(fs.readFileSync(claudeConfigFile(), "utf8")) as ClaudeConfig | null) ?? {};
+	} catch {
+		// File absent, unreadable or not valid JSON.
+		return {};
+	}
+}
+
+/** An API key that is stored by itself. Not one that would be taken for an OAuth token, and sent. */
+function extractApiKey(value: unknown): StoredCredential | undefined {
+	const key = typeof value === "string" ? value.trim() : "";
+
+	return key && !isOAuthToken(key) ? { token: key } : undefined;
+}
+
 /**
  * Returns the macOS Keychain service name used by Claude Code.
  * When `CLAUDE_CONFIG_DIR` is set, Claude Code appends the first 8 hex chars
  * of the path's SHA-256 digest so separate config directories do not collide.
  * It normalizes the path to NFC first, which matters for accented characters.
  */
-export function claudeKeychainService(configDir = process.env.CLAUDE_CONFIG_DIR): string {
-	if (!configDir) return KEYCHAIN_SERVICE;
+export function claudeKeychainService(service = KEYCHAIN_SERVICE, configDir = process.env.CLAUDE_CONFIG_DIR): string {
+	if (!configDir) return service;
 
 	const suffix = crypto.createHash("sha256").update(configDir.normalize("NFC")).digest("hex").slice(0, 8);
 
-	return `${KEYCHAIN_SERVICE}-${suffix}`;
+	return `${service}-${suffix}`;
 }
 
 /**

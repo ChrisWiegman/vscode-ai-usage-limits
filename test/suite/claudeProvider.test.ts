@@ -1,6 +1,7 @@
 import * as assert from "assert";
 import * as crypto from "crypto";
 import * as vscode from "vscode";
+import * as os from "os";
 import * as path from "path";
 import * as sinon from "sinon";
 import { stubForSource } from "./stubs";
@@ -394,7 +395,7 @@ suite("ClaudeProvider", () => {
 	});
 
 	test("names the Keychain service the same for composed and decomposed config paths", () => {
-		assert.strictEqual(claudeKeychainService("/custom/cafe\u0301"), claudeKeychainService("/custom/caf\u00e9"));
+		assert.strictEqual(claudeKeychainService(undefined, "/custom/cafe\u0301"), claudeKeychainService(undefined, "/custom/caf\u00e9"));
 	});
 
 	test("reads the credentials file from CLAUDE_CONFIG_DIR when set", async () => {
@@ -567,8 +568,43 @@ suite("ClaudeProvider", () => {
 	});
 
 	// -------------------------------------------------------------------------
-	// resolveCredential – Keychain failures
+	// resolveCredential – API keys and Keychain failures
 	// -------------------------------------------------------------------------
+
+	test("finds an API key in the Keychain or in .claude.json, after any OAuth token, and never sends it", async () => {
+		getExtensionStub.withArgs(EXTENSION_ID).returns(fakeExtension());
+		const configFile = path.join(os.homedir(), ".claude.json");
+		const files: Record<string, unknown> = { [configFile]: { primaryApiKey: "sk-ant-api03-file" } };
+		readFileSyncStub.callsFake((file: string) => {
+			if (!(file in files)) throw new Error("ENOENT");
+			return JSON.stringify(files[file]);
+		});
+
+		assert.strictEqual(await provider.resolveToken(), "sk-ant-api03-file");
+		keychain["Claude Code"] = "sk-ant-api03-keychain";
+		assert.strictEqual(await provider.resolveToken(), "sk-ant-api03-keychain");
+
+		const status = await provider.getStatus();
+		assert.strictEqual(status.authenticated, true);
+		assert.strictEqual(status.error, null);
+		assert.strictEqual(fetchStub.callCount, 0);
+
+		files[path.join(os.homedir(), ".claude", ".credentials.json")] = { claudeAiOauth: { accessToken: "sk-ant-oat01-x" } };
+		assert.strictEqual(await provider.resolveToken(), "sk-ant-oat01-x");
+	});
+
+	test("looks for the API key of a custom CLAUDE_CONFIG_DIR", async () => {
+		const dir = path.join("/custom", "claude");
+		sinon.stub(process, "env").value({ ...process.env, CLAUDE_CONFIG_DIR: dir });
+		readFileSyncStub.throws(new Error("ENOENT"));
+		readFileSyncStub.withArgs(path.join(dir, ".claude.json"), "utf8")
+			.returns(JSON.stringify({ primaryApiKey: "sk-ant-api03-file" }));
+		keychain["Claude Code"] = "sk-ant-api03-other";
+
+		assert.strictEqual(await provider.resolveToken(), "sk-ant-api03-file");
+		keychain[claudeKeychainService("Claude Code", dir)] = "sk-ant-api03-keychain";
+		assert.strictEqual(await provider.resolveToken(), "sk-ant-api03-keychain");
+	});
 
 	test("does not take an unreadable Keychain for signed out", async () => {
 		getExtensionStub.withArgs(EXTENSION_ID).returns(fakeExtension());
@@ -591,6 +627,7 @@ suite("ClaudeProvider", () => {
 
 	/** What the files can still hold from before the sign-in that is in the Keychain. */
 	const leftovers: Array<[string, string, unknown]> = [
+		["API key", ".claude.json", { primaryApiKey: "sk-ant-api03-left" }],
 		["expired token", ".credentials.json", { claudeAiOauth: { accessToken: "sk-ant-oat01-left", expiresAt: 1 } }],
 		["API key as credentials", ".credentials.json", { apiKey: "sk-ant-api03-left" }],
 	];
@@ -639,6 +676,14 @@ suite("ClaudeProvider", () => {
 			assert.match((await provider.getStatus()).error!, /Keychain: error 36/, "still unreadable in the end");
 		});
 	}
+
+	test("reports it when only the Keychain entry of the API key is unreadable", async () => {
+		getExtensionStub.withArgs(EXTENSION_ID).returns(fakeExtension());
+		readFileSyncStub.returns(JSON.stringify({ primaryApiKey: "sk-ant-api03-left" }));
+		keychain["Claude Code"] = securityFailure(36);
+
+		assert.match((await provider.getStatus()).error!, /Keychain: error 36/);
+	});
 
 	test("stores a backoff for a nonsensical Retry-After", async () => {
 		fetchStub.resolves(new Response(null, { status: 429, headers: { "Retry-After": "99999999999999" } }));
@@ -736,15 +781,16 @@ suite("ClaudeProvider", () => {
 
 suite("claudeKeychainService", () => {
 	test("uses the base service name when CLAUDE_CONFIG_DIR is unset or empty", () => {
-		assert.strictEqual(claudeKeychainService(undefined), "Claude Code-credentials");
-		assert.strictEqual(claudeKeychainService(""), "Claude Code-credentials");
+		assert.strictEqual(claudeKeychainService(), "Claude Code-credentials");
+		assert.strictEqual(claudeKeychainService(undefined, ""), "Claude Code-credentials");
 	});
 
 	test("appends the 8-char SHA-256 suffix when CLAUDE_CONFIG_DIR is set", () => {
 		const dir = "/custom/claude";
 		const expectedHash = crypto.createHash("sha256").update(dir).digest("hex").slice(0, 8);
 
-		assert.strictEqual(claudeKeychainService(dir), `Claude Code-credentials-${expectedHash}`);
+		assert.strictEqual(claudeKeychainService(undefined, dir), `Claude Code-credentials-${expectedHash}`);
+		assert.strictEqual(claudeKeychainService("Claude Code", dir), `Claude Code-${expectedHash}`);
 	});
 });
 
