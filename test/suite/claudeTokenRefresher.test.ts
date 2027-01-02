@@ -35,7 +35,7 @@ function fakeCli(reply: ((written: string)=> string | null) | null) {
 }
 
 /** Stores the end of a cooldown like another window does. */
-function writeCooldown(entry: { backoffUntil: string }): void {
+function writeCooldown(entry: { backoffUntil: string; backoffSetAt?: string }): void {
 	fs.mkdirSync(path.dirname(COOLDOWN_PATH), { recursive: true });
 	fs.writeFileSync(COOLDOWN_PATH, JSON.stringify(entry));
 }
@@ -176,6 +176,10 @@ suite("claudeTokenRefresher", () => {
 		clock.tick(REFRESH_COOLDOWN_MS + 1);
 		assert.strictEqual(await refreshClaudeToken("/fake/claude"), true);
 		assert.strictEqual(spawnStub.callCount, 2);
+
+		clock.setSystemTime(Date.now() - 24 * 3_600_000);
+		assert.strictEqual(otherWindowRenewalDeadline(), null);
+		assert.strictEqual(await refreshClaudeToken("/fake/claude"), true, "after the clock was set back");
 	});
 
 	test("allows another attempt at the next 5-minute poll", () => {
@@ -195,6 +199,10 @@ suite("claudeTokenRefresher", () => {
 		resetRefreshCooldown();
 		assert.strictEqual(await refreshClaudeToken("/fake/claude"), true, "allowed after explicit cooldown reset");
 		assert.strictEqual(spawnStub.callCount, 1);
+
+		resetRefreshCooldown();
+		writeCooldown({ backoffUntil: new Date(Date.now() + 24 * 3_600_000).toISOString() });
+		assert.strictEqual(await refreshClaudeToken("/fake/claude"), true, "set before the clock was set back");
 	});
 
 	test("tells a renewal in progress in another window from its own or an earlier one", async () => {

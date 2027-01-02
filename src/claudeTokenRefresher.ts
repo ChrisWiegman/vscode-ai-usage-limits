@@ -56,18 +56,15 @@ export function resetRefreshCooldown(): void {
  * wait for its result rather than report the token as expired.
  */
 export function otherWindowRenewalDeadline(): number | null {
-	const now = Date.now();
+	if (attemptedRecently()) return null;
 
-	if (lastAttemptAt !== null && now - lastAttemptAt < REFRESH_COOLDOWN_MS) return null;
-
-	const cooldownEnd = getRateLimitBackoff(REFRESH_COOLDOWN_KEY);
+	const cooldownEnd = sharedCooldownEnd();
 
 	if (cooldownEnd === null) return null;
 
-	const startedAt = Math.min(now, cooldownEnd.getTime() - REFRESH_COOLDOWN_MS);
-	const deadline = startedAt + REFRESH_TIMEOUT_MS;
+	const deadline = cooldownEnd - REFRESH_COOLDOWN_MS + REFRESH_TIMEOUT_MS;
 
-	return deadline > now ? deadline : null;
+	return deadline > Date.now() ? deadline : null;
 }
 
 /**
@@ -112,16 +109,10 @@ export function findClaudeCli(extensionPath?: string): string | undefined {
  * including when an attempt was made less than {@link REFRESH_COOLDOWN_MS} ago.
  */
 export async function refreshClaudeToken(cliPath = findClaudeCli()): Promise<boolean> {
-	if (!cliPath) return false;
+	if (!cliPath || attemptedRecently() || sharedCooldownEnd() !== null) return false;
 
-	const now = Date.now();
-
-	if (lastAttemptAt !== null && now - lastAttemptAt < REFRESH_COOLDOWN_MS) return false;
-
-	if (getRateLimitBackoff(REFRESH_COOLDOWN_KEY) !== null) return false;
-
-	lastAttemptAt = now;
-	writeRateLimitBackoff(REFRESH_COOLDOWN_KEY, new Date(now + REFRESH_COOLDOWN_MS));
+	lastAttemptAt = Date.now();
+	writeRateLimitBackoff(REFRESH_COOLDOWN_KEY, new Date(lastAttemptAt + REFRESH_COOLDOWN_MS));
 
 	const env = { ...process.env };
 
@@ -204,4 +195,22 @@ function parseLine(line: string): { type?: string; response?: { subtype?: string
 	} catch {
 		return null;
 	}
+}
+
+/** Whether this window made an attempt within the cooldown. */
+function attemptedRecently(): boolean {
+	if (lastAttemptAt === null) return false;
+
+	const age = Date.now() - lastAttemptAt;
+
+	// Negative once the clock has been set back.
+	return age >= 0 && age < REFRESH_COOLDOWN_MS;
+}
+
+/** When the cooldown (epoch ms) that any window started ends, or null. */
+function sharedCooldownEnd(): number | null {
+	const end = getRateLimitBackoff(REFRESH_COOLDOWN_KEY)?.getTime();
+
+	// Further away than it can be, it was set before the clock was set back.
+	return end === undefined || end - Date.now() > REFRESH_COOLDOWN_MS ? null : end;
 }

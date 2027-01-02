@@ -229,6 +229,20 @@ suite("sharedCache", () => {
 		assert.ok(readCache("mykey"));
 	});
 
+	test("respects a long backoff, unless the clock was set back after it began", () => {
+		const clock = sinon.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+
+		try {
+			writeRateLimitBackoff("mykey", new Date(Date.now() + 48 * HOUR_MS));
+			clock.tick(47 * HOUR_MS);
+			assert.ok(getRateLimitBackoff("mykey"));
+			clock.setSystemTime(Date.now() - 72 * HOUR_MS);
+			assert.strictEqual(getRateLimitBackoff("mykey"), null);
+		} finally {
+			clock.restore();
+		}
+	});
+
 	// -------------------------------------------------------------------------
 	// clearCache
 	// -------------------------------------------------------------------------

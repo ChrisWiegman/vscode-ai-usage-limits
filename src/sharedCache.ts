@@ -58,6 +58,8 @@ interface CacheEntry {
 	budget?: SerializedBudget;
 	/** ISO timestamp set when the API returned 429; skip fetches until this time. */
 	backoffUntil?: string;
+	/** When `backoffUntil` was set. In the future, the clock has been set back since. */
+	backoffSetAt?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -155,9 +157,13 @@ export function getRateLimitBackoff(key: string): Date | null {
 
 		if (!entry.backoffUntil) return null;
 
+		const now = new Date();
 		const until = new Date(entry.backoffUntil);
 
-		if (Number.isNaN(until.getTime()) || until <= new Date()) return null;
+		if (Number.isNaN(until.getTime()) || until <= now) return null;
+
+		// After the clock was set back, it would last for that much longer.
+		if (entry.backoffSetAt && new Date(entry.backoffSetAt) > now) return null;
 
 		return until;
 	} catch {
@@ -177,7 +183,7 @@ export function writeRateLimitBackoff(key: string, until: Date): void {
 		// Absent or corrupt — start fresh.
 	}
 
-	writeEntry(key, () => ({ ...existing, backoffUntil: until.toISOString() }));
+	writeEntry(key, () => ({ ...existing, backoffUntil: until.toISOString(), backoffSetAt: new Date().toISOString() }));
 }
 
 // ---------------------------------------------------------------------------
